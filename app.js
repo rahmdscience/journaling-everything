@@ -351,6 +351,11 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     let selectedGridSlot = null;
     let pointerDrag = null;
     let pendingExportFormat = null;
+    let markdownContentCache = {
+      source: null,
+      blocks: [],
+      wordCount: 0
+    };
 
     /**
      * 4. INISIALISASI APLIKASI
@@ -897,11 +902,46 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       return groups;
     }
 
-    function getDocumentWordCount(markdown = state.content) {
+    function parseMarkdownContent(markdown = state.content) {
+      if (markdownContentCache.source === markdown) return markdownContentCache;
+
       const parsed = document.createElement('div');
       parsed.innerHTML = parseAndSanitizeMarkdown(markdown);
-      const text = parsed.textContent.trim();
-      return text ? text.split(/\s+/).filter(Boolean).length : 0;
+      let wordCount = 0;
+      const blocks = [...parsed.children].map((node) => {
+        const runs = [];
+        let blockWordCount = 0;
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let textNode = walker.nextNode();
+        while (textNode) {
+          const starts = [];
+          const ends = [];
+          const matches = textNode.nodeValue.matchAll(/\S+/g);
+          for (const match of matches) {
+            starts.push(match.index);
+            ends.push(match.index + match[0].length);
+          }
+          if (starts.length > 0) {
+            runs.push({
+              node: textNode,
+              startWord: blockWordCount,
+              starts: Uint32Array.from(starts),
+              ends: Uint32Array.from(ends)
+            });
+            blockWordCount += starts.length;
+          }
+          textNode = walker.nextNode();
+        }
+        wordCount += blockWordCount;
+        return { node, runs, wordCount: blockWordCount };
+      });
+
+      markdownContentCache = { source: markdown, blocks, wordCount };
+      return markdownContentCache;
+    }
+
+    function getDocumentWordCount(markdown = state.content) {
+      return parseMarkdownContent(markdown).wordCount;
     }
 
     function getDocumentPageCount(wordCount = getDocumentWordCount()) {
@@ -912,81 +952,78 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         : pagesForContent;
     }
 
-    function splitNodeByWordLimit(node, wordLimit) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const tokens = node.textContent.match(/\s+|\S+/g) || [];
-        const parts = [];
-        let text = '';
-        let words = 0;
-        for (const token of tokens) {
-          const isWord = /\S/.test(token);
-          if (isWord && words >= wordLimit) {
-            parts.push({ node: document.createTextNode(text), words });
-            text = '';
-            words = 0;
-          }
-          text += token;
-          if (isWord) words += 1;
-        }
-        if (text) parts.push({ node: document.createTextNode(text), words });
-        return parts;
-      }
-
-      if (node.nodeType !== Node.ELEMENT_NODE) {
-        return [{ node: node.cloneNode(true), words: 0 }];
-      }
-
-      const parts = [{ node: node.cloneNode(false), words: 0 }];
-      for (const child of node.childNodes) {
-        for (const childPart of splitNodeByWordLimit(child, wordLimit)) {
-          let currentPart = parts[parts.length - 1];
-          if (currentPart.words > 0 && childPart.words > 0 &&
-            currentPart.words + childPart.words > wordLimit) {
-            currentPart = { node: node.cloneNode(false), words: 0 };
-            parts.push(currentPart);
-          }
-          currentPart.node.appendChild(childPart.node);
-          currentPart.words += childPart.words;
+    function findWordPosition(block, wordIndex) {
+      let low = 0;
+      let high = block.runs.length - 1;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        const run = block.runs[middle];
+        const localIndex = wordIndex - run.startWord;
+        if (localIndex < 0) {
+          high = middle - 1;
+        } else if (localIndex >= run.starts.length) {
+          low = middle + 1;
+        } else {
+          return {
+            node: run.node,
+            start: run.starts[localIndex],
+            end: run.ends[localIndex]
+          };
         }
       }
-      return parts;
+      return null;
     }
 
-    function splitMarkdownIntoSlots(markdown, pageCount, slotsPerPage, wordCount) {
-      const parsed = document.createElement('div');
-      parsed.innerHTML = parseAndSanitizeMarkdown(markdown);
+    function sliceMarkdownBlock(block, startWord, endWord) {
+      const start = findWordPosition(block, startWord);
+      const end = findWordPosition(block, endWord - 1);
+      if (!start || !end) return '';
+
+      const range = document.createRange();
+      range.setStart(start.node, start.start);
+      range.setEnd(end.node, end.end);
+      const fragment = range.cloneContents();
+      const wrapper = block.node.cloneNode(false);
+      wrapper.appendChild(fragment);
+      return wrapper.outerHTML;
+    }
+
+    function splitMarkdownIntoSlots(content, pageCount, slotsPerPage, pageIndex) {
       const maxWords = Math.max(50, Number(state.maxWordsPerPage) || 300);
       const isOverflowPagination = !SOCIAL_PAGE_SIZES.has(state.pageRatio) ||
         pageCount > state.slideCount;
       const wordsPerPage = isOverflowPagination
         ? maxWords
-        : Math.max(1, Math.ceil(wordCount / pageCount));
-      const pages = Array.from({ length: pageCount }, () => []);
-      let pageIndex = 0;
-      let wordsOnPage = 0;
+        : Math.max(1, Math.ceil(content.wordCount / pageCount));
+      const pageStart = pageIndex * wordsPerPage;
+      const pageEnd = Math.min(content.wordCount, pageStart + wordsPerPage);
+      const pageBlocks = [];
+      let wordOffset = 0;
 
-      for (const block of parsed.children) {
-        const pendingParts = splitNodeByWordLimit(block, wordsPerPage);
-        while (pendingParts.length > 0) {
-          const part = pendingParts.shift();
-          const availableWords = wordsPerPage - wordsOnPage;
-          if (part.words > availableWords && wordsOnPage > 0) {
-            pendingParts.unshift(...splitNodeByWordLimit(part.node, availableWords));
-            continue;
+      for (const block of content.blocks) {
+        const blockEnd = wordOffset + block.wordCount;
+        if (block.wordCount === 0) {
+          if (
+            (content.wordCount === 0 && pageIndex === 0) ||
+            (
+              pageEnd > pageStart &&
+              wordOffset >= pageStart &&
+              (wordOffset < pageEnd || (pageIndex === pageCount - 1 && wordOffset === pageEnd))
+            )
+          ) {
+            pageBlocks.push(block.node.outerHTML);
           }
-
-          pages[pageIndex].push(part.node.outerHTML);
-          wordsOnPage += part.words;
-          if (wordsOnPage >= wordsPerPage && pageIndex < pageCount - 1) {
-            pageIndex += 1;
-            wordsOnPage = 0;
+        } else {
+          const localStart = Math.max(0, pageStart - wordOffset);
+          const localEnd = Math.min(block.wordCount, pageEnd - wordOffset);
+          if (localStart < localEnd) {
+            pageBlocks.push(sliceMarkdownBlock(block, localStart, localEnd));
           }
         }
+        wordOffset = blockEnd;
       }
 
-      return pages.flatMap((blocks) =>
-        balanceBlocks(blocks, slotsPerPage)
-      );
+      return balanceBlocks(pageBlocks.filter(Boolean), slotsPerPage);
     }
 
     function setupTextMovement() {
@@ -1126,11 +1163,11 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const colClass = `doc-columns-${state.columns}`;
       const alignStyle = `text-align: ${state.textAlign}; font-size: ${state.fontSize}px; line-height: 1.66;`;
       const pageSize = PAGE_SIZES[state.pageRatio] || PAGE_SIZES.a4;
-      const wordCount = getDocumentWordCount();
-      const pageCount = getDocumentPageCount(wordCount);
+      const content = parseMarkdownContent(state.content);
+      const pageCount = getDocumentPageCount(content.wordCount);
       state.currentSlide = Math.min(pageCount - 1, Math.max(0, state.currentSlide));
       const slotCapacity = state.columns * state.rows;
-      const contentBlocks = splitMarkdownIntoSlots(state.content, pageCount, slotCapacity, wordCount);
+      const contentBlocks = splitMarkdownIntoSlots(content, pageCount, slotCapacity, state.currentSlide);
       const firstSlot = state.currentSlide * slotCapacity;
       const slideLayout = Array.isArray(state.slideLayouts[state.currentSlide]) &&
         state.slideLayouts[state.currentSlide].length === slotCapacity
@@ -1163,7 +1200,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const date = escapeHtml(state.date);
       const bodyHtml = slideLayout
         .map((groupIndex, slotIndex) => {
-          const blockHtml = contentBlocks[groupIndex]?.join('') || '';
+          const blockHtml = contentBlocks[groupIndex - firstSlot]?.join('') || '';
           return `
             <section class="doc-grid-cell" data-grid-slot="${slotIndex}" aria-label="Baris ${Math.floor(slotIndex / state.columns) + 1}, kolom ${slotIndex % state.columns + 1}">
               <button type="button" class="grid-drag-handle" aria-label="Seret blok teks ini">⠿</button>
