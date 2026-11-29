@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kertas &amp; Aksara — Studio Tipografi &amp; Layout</title>
+
+  <!-- Google Fonts untuk 6 Tema Tipografi -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;800&family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=DM+Serif+Display&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Fira+Sans:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Merriweather:wght@400;700&family=Montserrat:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;0,900;1,400;1,700&family=Poppins:wght@400;500;600;700&family=Roboto+Slab:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&family=Special+Elite&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Library Markdown, Kanvas ke Gambar, dan PDF -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mammoth@1.9.1/mammoth.browser.min.js"></script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ========================================================================
+       HEADER UTAMA APLIKASI
+       ======================================================================== -->
+  <header id="app-header" class="bg-white border-b border-stone-200 sticky top-0 z-30 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+    <!-- Brand -->
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-stone-900 text-amber-50 flex items-center justify-center shadow-sm shrink-0">
+        <!-- Ikon Pena & Kertas SVG -->
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 19l7-7 3 3-7 7-3-3z"></path>
+          <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"></path>
+          <path d="M2 2l7.586 7.586"></path>
+          <circle cx="11" cy="11" r="2"></circle>
+        </svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-stone-900 leading-none">
+            Kertas &amp; Aksara
+          </h1>
+          <span class="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+            Studio Tipografi &amp; Layout
+          </span>
+        </div>
+        <p class="text-xs text-stone-500 mt-0.5">Ubah teks &amp; Markdown menjadi lembaran estetis siap cetak</p>
+      </div>
+    </div>
+
+    <!-- Tombol Ekspor & Cetak -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <button
+        type="button"
+        onclick="openExportDialog('png')"
+        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 active:scale-[0.99] text-stone-800 border border-stone-300 transition cursor-pointer"
+        title="Unduh gambar PNG resolusi tinggi (2x)"
+      >
+        <svg class="w-4 h-4 text-emerald-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+          <circle cx="8.5" cy="8.5" r="1.5"></circle>
+          <polyline points="21 15 16 10 5 21"></polyline>
+        </svg>
+        <span>Unduh PNG</span>
+      </button>
+
+      <button
+        type="button"
+        onclick="openExportDialog('jpg')"
+        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 active:scale-[0.99] text-stone-800 border border-stone-300 transition cursor-pointer"
+        title="Unduh gambar JPG resolusi tinggi (2x)"
+      >
+        <svg class="w-4 h-4 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>Unduh JPG</span>
+      </button>
+
+      <button
+        type="button"
+        onclick="openExportDialog('pdf')"
+        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-900 hover:bg-stone-800 active:scale-[0.99] text-white shadow-sm transition cursor-pointer"
+        title="Konversi dan unduh dokumen PDF"
+      >
+        <svg class="w-4 h-4 text-rose-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="16" y1="13" x2="8" y2="13"></line>
+          <line x1="16" y1="17" x2="8" y2="17"></line>
+        </svg>
+        <span>Unduh PDF</span>
+      </button>
+
+      <button
+        type="button"
+        onclick="window.print()"
+        class="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-white hover:bg-stone-50 text-stone-700 border border-stone-300 transition cursor-pointer"
+        title="Cetak dokumen melalui dialog browser"
+      >
+        <svg class="w-4 h-4 text-stone-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="6 9 6 2 18 2 18 9"></polyline>
+          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+          <rect x="6" y="14" width="12" height="8"></rect>
+        </svg>
+        <span>Cetak</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Switcher Tab Mobile / Tablet (< 1024px) -->
+  <div class="lg:hidden bg-white border-b border-stone-200 px-4 py-2 flex gap-2">
+    <button
+      id="mobile-tab-editor"
+      type="button"
+      onclick="switchMobileTab('editor')"
+      class="flex-1 py-2 px-3 rounded-xl text-xs font-semibold bg-stone-900 text-white transition"
+    >
+      1. Editor &amp; Gaya
+    </button>
+    <button
+      id="mobile-tab-preview"
+      type="button"
+      onclick="switchMobileTab('preview')"
+      class="flex-1 py-2 px-3 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700 transition"
+    >
+      2. Pratinjau Kanvas
+    </button>
+  </div>
+
+  <!-- ========================================================================
+       WORKSPACE SPLIT-SCREEN UTAMA
+       ======================================================================== -->
+  <main id="main-workspace" class="flex-1 flex flex-col lg:flex-row lg:h-[calc(100vh-61px)] lg:overflow-hidden">
+
+    <!-- ======================================================================
+         PANEL KIRI: EDITOR & KONTROL TIPOGRAFI
+         ====================================================================== -->
+    <aside
+      id="editor-panel"
+      class="w-full lg:w-[460px] xl:w-[500px] shrink-0 bg-white border-r border-stone-200 lg:overflow-y-auto p-4 sm:p-5 space-y-5"
+    >
+      <!-- 1. Dropdown Contoh Teks & Reset -->
+      <section class="bg-stone-50 border border-stone-200/90 rounded-2xl p-3.5">
+        <div class="flex items-center justify-between mb-2">
+          <label for="preset-select" class="text-xs font-bold uppercase tracking-wider text-stone-600 flex items-center gap-1.5">
+            <span>Contoh Teks Siap Pakai</span>
+          </label>
+          <button
+            type="button"
+            onclick="resetToDefault()"
+            class="text-[11px] font-medium text-stone-500 hover:text-stone-800 underline cursor-pointer"
+          >
+            Reset Awal
+          </button>
+        </div>
+        <div class="flex gap-2">
+          <select
+            id="preset-select"
+            onchange="applyPreset(this.value)"
+            class="flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800"
+          >
+            <option value="newspaper">Artikel Koran — Warta Nusantara</option>
+            <option value="magazine">Esai Majalah — Arsitektur Sunyi</option>
+            <option value="typewriter">Surat Mesin Ketik — Memoar Meja Kerja</option>
+            <option value="parchment">Catatan Kertas Jadul — Hikayat Rempah</option>
+            <option value="novel">Buku Sastra — Hujan di Bulan November</option>
+            <option value="swiss">Jurnal Minimalis — Tipografi Modern</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- 2. Pilihan Gaya / Tema Desain -->
+      <section>
+        <div class="flex items-center justify-between mb-2.5">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-stone-600">Pilih Gaya &amp; Tema Kertas</h2>
+          <span id="active-theme-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-stone-100 text-stone-700">
+            Koran Klasik
+          </span>
+        </div>
+
+        <div id="theme-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <!-- Kartu tema dirender dinamis lewat JS -->
+        </div>
+      </section>
+
+      <!-- 3. Metadata Dokumen Kontekstual -->
+      <section class="bg-stone-50/80 border border-stone-200 rounded-2xl p-3.5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-stone-600">Identitas &amp; Metadata</h2>
+          <span class="text-[11px] text-stone-400">Opsional</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="sm:col-span-2">
+            <label id="label-publication" for="meta-publication" class="block text-[11px] font-semibold text-stone-600 mb-1">
+              Nama Koran / Publikasi
+            </label>
+            <input
+              id="meta-publication"
+              type="text"
+              placeholder="Contoh: WARTA NUSANTARA"
+              oninput="updateState('publication', this.value)"
+              class="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+
+          <div class="sm:col-span-2">
+            <label id="label-headline" for="meta-headline" class="block text-[11px] font-semibold text-stone-600 mb-1">
+              Judul Utama
+            </label>
+            <input
+              id="meta-headline"
+              type="text"
+              placeholder="Masukkan judul utama..."
+              oninput="updateState('headline', this.value)"
+              class="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+
+          <div class="sm:col-span-2">
+            <label id="label-subheadline" for="meta-subheadline" class="block text-[11px] font-semibold text-stone-600 mb-1">
+              Subjudul / Tagline
+            </label>
+            <input
+              id="meta-subheadline"
+              type="text"
+              placeholder="Ringkasan singkat atau anak judul..."
+              oninput="updateState('subheadline', this.value)"
+              class="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+
+          <div>
+            <label id="label-author" for="meta-author" class="block text-[11px] font-semibold text-stone-600 mb-1">
+              Penulis / Byline
+            </label>
+            <input
+              id="meta-author"
+              type="text"
+              placeholder="Nama penulis"
+              oninput="updateState('author', this.value)"
+              class="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+
+          <div>
+            <label id="label-date" for="meta-date" class="block text-[11px] font-semibold text-stone-600 mb-1">
+              Tanggal / Edisi
+            </label>
+            <input
+              id="meta-date"
+              type="text"
+              placeholder="Minggu, 29 November 2026"
+              oninput="updateState('date', this.value)"
+              class="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+        </div>
+
+        <!-- Opsi Aksen Khusus Tema (misal Pita Mesin Ketik / Warna Aksen Majalah) -->
+        <div id="theme-accent-wrapper" class="pt-1 border-t border-stone-200/80 hidden">
+          <div class="flex items-center justify-between">
+            <span id="theme-accent-label" class="text-[11px] font-semibold text-stone-600">Warna Pita Tinta</span>
+            <div id="theme-accent-options" class="flex items-center gap-2"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Editor Markdown + Toolbar Cepat -->
+      <section class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label for="import-file" class="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer">
+            <span>Impor .txt / .json / .md / .docx</span>
+            <input id="import-file" type="file" accept=".txt,.json,.md,.docx,text/plain,application/json,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onchange="importTextFile(this.files[0])" class="sr-only" />
+          </label>
+          <span id="import-status" class="text-[11px] text-stone-500" aria-live="polite"></span>
+        </div>
+        <div class="flex items-center justify-between">
+          <label for="markdown-editor" class="text-xs font-bold uppercase tracking-wider text-stone-600">
+            Naskah Teks / Markdown
+          </label>
+          <span id="word-counter" class="text-[11px] text-stone-500 font-medium">0 kata</span>
+        </div>
+
+        <!-- Toolbar Format Markdown -->
+        <div class="flex flex-wrap items-center gap-1 bg-stone-100 p-1.5 rounded-xl border border-stone-200">
+          <button type="button" onclick="insertMarkdown('h1')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Judul Bagian (H1)">H1</button>
+          <button type="button" onclick="insertMarkdown('h2')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Sub-bagian (H2)">H2</button>
+          <button type="button" onclick="insertMarkdown('bold')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Tebal (Bold)">B</button>
+          <button type="button" onclick="insertMarkdown('italic')" class="px-2.5 py-1 rounded-lg text-xs italic font-serif font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Miring (Italic)">I</button>
+          <button type="button" onclick="insertMarkdown('quote')" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Kutipan / Pull-Quote">“ Kutipan</button>
+          <button type="button" onclick="insertMarkdown('list')" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Daftar Poin">• Daftar</button>
+          <button type="button" onclick="insertMarkdown('hr')" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Garis Pemisah">― Garis</button>
+        </div>
+
+        <textarea
+          id="markdown-editor"
+          rows="11"
+          placeholder="Tulis atau tempel teks biasa maupun Markdown di sini..."
+          oninput="updateState('content', this.value)"
+          class="w-full rounded-2xl border border-stone-300 bg-white p-3.5 text-sm leading-relaxed text-stone-800 font-mono focus:outline-none focus:ring-2 focus:ring-stone-800 resize-y"
+        ></textarea>
+      </section>
+
+      <!-- 5. Kontrol Kustomisasi Tata Letak -->
+      <section class="bg-stone-50 border border-stone-200 rounded-2xl p-3.5 space-y-3.5">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-stone-600">Kustomisasi Tata Letak &amp; Huruf</h2>
+
+        <!-- Rasio / Ukuran Halaman -->
+        <div>
+          <label class="block text-[11px] font-semibold text-stone-600 mb-1.5">Ukuran / Rasio Halaman</label>
+          <select id="page-size-select" onchange="updateState('pageRatio', this.value)" class="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800">
+            <optgroup label="Kertas">
+              <option value="a3">A3 Portrait</option>
+              <option value="a4">A4 Portrait</option>
+              <option value="a5">A5 Portrait</option>
+              <option value="letter">US Letter</option>
+              <option value="legal">US Legal</option>
+              <option value="tabloid">Tabloid</option>
+            </optgroup>
+            <optgroup label="Media sosial">
+              <option value="instagram-story">Instagram Story / Reels (9:16)</option>
+              <option value="instagram-post">Instagram Post (4:5)</option>
+              <option value="instagram-square">Instagram Square (1:1)</option>
+              <option value="tiktok">TikTok (9:16)</option>
+            </optgroup>
+            <option value="auto">Panjang Otomatis</option>
+          </select>
+        </div>
+
+        <div class="rounded-xl border border-stone-200 bg-white p-3">
+          <div class="flex items-center justify-between gap-3">
+            <label for="max-words-per-page" class="text-[11px] font-semibold text-stone-700">Batas kata per halaman</label>
+            <div class="flex items-center gap-1">
+              <input
+                id="max-words-per-page"
+                type="number"
+                min="50"
+                max="2000"
+                step="50"
+                value="300"
+                onchange="updateState('maxWordsPerPage', this.value)"
+                class="w-20 rounded-lg border border-stone-300 bg-stone-50 px-2 py-1.5 text-right text-xs font-semibold text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800"
+              />
+              <span class="text-[11px] text-stone-500">kata</span>
+            </div>
+          </div>
+          <p id="page-capacity-summary" class="mt-1.5 text-[10px] leading-relaxed text-stone-500"></p>
+        </div>
+
+        <div>
+          <label for="paper-style-select" class="block text-[11px] font-semibold text-stone-600 mb-1.5">Tekstur / Gaya Kertas</label>
+          <select id="paper-style-select" onchange="updateState('paperStyle', this.value)" class="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800">
+            <option value="classic">Kertas Klasik</option>
+            <option value="distressed">Lusuh &amp; Tergores</option>
+            <option value="aged">Kertas Lama</option>
+            <option value="binder">Kertas Binder</option>
+            <option value="parchment">Perkamen</option>
+            <option value="kraft">Kertas Kraft</option>
+            <option value="washi">Kertas Washi</option>
+          </select>
+        </div>
+
+        <!-- Jumlah Kolom, Baris & Perataan -->
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-stone-600 mb-1.5">Jumlah Kolom</label>
+            <div class="grid grid-cols-5 gap-1">
+              <button type="button" data-cols="1" onclick="updateState('columns', 1)" class="cols-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">1</button>
+              <button type="button" data-cols="2" onclick="updateState('columns', 2)" class="cols-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">2</button>
+              <button type="button" data-cols="3" onclick="updateState('columns', 3)" class="cols-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">3</button>
+              <button type="button" data-cols="4" onclick="updateState('columns', 4)" class="cols-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">4</button>
+              <button type="button" data-cols="5" onclick="updateState('columns', 5)" class="cols-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">5</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-stone-600 mb-1.5">Jumlah Baris</label>
+            <div class="grid grid-cols-5 gap-1">
+              <button type="button" data-rows="1" onclick="updateState('rows', 1)" class="rows-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">1</button>
+              <button type="button" data-rows="2" onclick="updateState('rows', 2)" class="rows-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">2</button>
+              <button type="button" data-rows="3" onclick="updateState('rows', 3)" class="rows-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">3</button>
+              <button type="button" data-rows="4" onclick="updateState('rows', 4)" class="rows-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">4</button>
+              <button type="button" data-rows="5" onclick="updateState('rows', 5)" class="rows-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">5</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label for="font-family-select" class="block text-[11px] font-semibold text-stone-600 mb-1.5">Jenis Font</label>
+          <select id="font-family-select" onchange="updateState('fontFamily', this.value)" class="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-800">
+            <option value="theme">Font sesuai tema</option>
+            <option value="Inter">Inter</option>
+            <option value="Lora">Lora</option>
+            <option value="Playfair Display">Playfair Display</option>
+            <option value="EB Garamond">EB Garamond</option>
+            <option value="Cinzel">Cinzel</option>
+            <option value="Courier Prime">Courier Prime</option>
+            <option value="Special Elite">Special Elite</option>
+            <option value="DM Serif Display">DM Serif Display</option>
+            <option value="Merriweather">Merriweather</option>
+            <option value="Montserrat">Montserrat</option>
+            <option value="Poppins">Poppins</option>
+            <option value="Roboto Slab">Roboto Slab</option>
+            <option value="Space Grotesk">Space Grotesk</option>
+            <option value="Fira Sans">Fira Sans</option>
+          </select>
+        </div>
+
+        <div id="slide-count-controls" class="hidden rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="slide-count-select" class="text-[11px] font-semibold text-amber-950">Jumlah slide carousel</label>
+            <select id="slide-count-select" onchange="updateState('slideCount', parseInt(this.value, 10))" class="rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-950">
+              <option value="1">1 slide</option>
+              <option value="2">2 slide</option>
+              <option value="3">3 slide</option>
+              <option value="4">4 slide</option>
+              <option value="5">5 slide</option>
+              <option value="6">6 slide</option>
+              <option value="7">7 slide</option>
+              <option value="8">8 slide</option>
+              <option value="9">9 slide</option>
+              <option value="10">10 slide</option>
+            </select>
+          </div>
+          <p class="text-[10px] leading-relaxed text-amber-900">Teks dibagi seimbang dan halaman bertambah otomatis saat melewati batas kata. Pilih halaman yang ingin diunduh.</p>
+        </div>
+
+        <!-- Perataan Teks -->
+        <div>
+          <label class="block text-[11px] font-semibold text-stone-600 mb-1.5">Perataan Teks</label>
+          <div class="grid grid-cols-2 gap-1">
+            <button type="button" data-align="justify" onclick="updateState('textAlign', 'justify')" class="align-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">Rata Kanan-Kiri</button>
+            <button type="button" data-align="left" onclick="updateState('textAlign', 'left')" class="align-btn py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">Rata Kiri</button>
+          </div>
+        </div>
+
+        <!-- Ukuran Huruf & Toggle Drop Cap -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-center">
+          <div>
+            <div class="flex justify-between items-center mb-1">
+              <label for="font-size-slider" class="text-[11px] font-semibold text-stone-600">Ukuran Huruf</label>
+              <span id="font-size-value" class="text-xs font-bold text-stone-800">15px</span>
+            </div>
+            <input
+              id="font-size-slider"
+              type="range"
+              min="12"
+              max="20"
+              step="1"
+              value="15"
+              oninput="updateState('fontSize', parseInt(this.value, 10))"
+              class="w-full accent-stone-900 cursor-pointer"
+            />
+          </div>
+
+          <div class="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-3">
+            <span class="text-xs font-semibold text-stone-700">Huruf Awal Besar (Drop Cap)</span>
+            <button
+              id="dropcap-toggle"
+              type="button"
+              role="switch"
+              aria-checked="true"
+              onclick="updateState('dropCap', !state.dropCap)"
+              class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-stone-900 transition-colors duration-200 focus:outline-none"
+            >
+              <span
+                id="dropcap-knob"
+                class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 translate-x-5"
+              ></span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- ======================================================================
+         PANEL KANAN: LIVE PREVIEW KANVAS DOKUMEN
+         ====================================================================== -->
+    <section
+      id="preview-panel"
+      class="hidden lg:flex flex-1 flex-col min-w-0 preview-stage-bg relative overflow-hidden"
+    >
+      <!-- Toolbar Kontrol Zoom & Info Kanvas -->
+      <div
+        id="preview-toolbar"
+        class="bg-white/90 backdrop-blur-md border-b border-stone-200/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 z-20"
+      >
+        <div class="flex items-center gap-2 text-xs text-stone-600">
+          <span class="inline-block w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span class="font-semibold text-stone-800">Pratinjau Langsung</span>
+          <span class="hidden sm:inline text-stone-400">•</span>
+          <span id="canvas-dimension-label" class="hidden sm:inline text-stone-500">A4 Portrait (794 × 1123 px)</span>
+        </div>
+
+        <div id="slide-navigation" class="hidden items-center gap-1 rounded-xl border border-stone-200 bg-white p-1">
+          <button type="button" aria-label="Halaman sebelumnya" onclick="changeSlide(-1)" class="rounded-lg px-2 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100">←</button>
+          <span id="slide-indicator" class="min-w-20 text-center text-[11px] font-semibold text-stone-700">Halaman 1 / 1</span>
+          <button type="button" aria-label="Halaman berikutnya" onclick="changeSlide(1)" class="rounded-lg px-2 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100">→</button>
+        </div>
+
+        <!-- Kontrol Zoom -->
+        <div class="flex items-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200">
+          <button
+            type="button"
+            onclick="adjustZoom(-0.1)"
+            class="w-7 h-7 flex items-center justify-center rounded-lg text-stone-700 hover:bg-white font-bold text-sm transition cursor-pointer"
+            title="Perkecil Zoom"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            data-zoom="fit"
+            onclick="setZoomMode('fit')"
+            class="zoom-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer"
+          >
+            Fit
+          </button>
+          <button
+            type="button"
+            data-zoom="0.75"
+            onclick="setZoomMode(0.75)"
+            class="zoom-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer"
+          >
+            75%
+          </button>
+          <button
+            type="button"
+            data-zoom="1"
+            onclick="setZoomMode(1)"
+            class="zoom-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer"
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            onclick="adjustZoom(0.1)"
+            class="w-7 h-7 flex items-center justify-center rounded-lg text-stone-700 hover:bg-white font-bold text-sm transition cursor-pointer"
+            title="Perbesar Zoom"
+          >
+            +
+          </button>
+          <span id="zoom-percentage-badge" class="px-2 text-[11px] font-mono font-semibold text-stone-600">
+            100%
+          </span>
+        </div>
+      </div>
+
+      <!-- Area Scroll Kanvas -->
+      <div
+        id="preview-viewport"
+        class="flex-1 overflow-auto p-6 sm:p-10 flex justify-center items-start"
+      >
+        <div id="canvas-scale-wrapper" class="relative shrink-0 transition-all duration-150">
+          <article id="document-canvas" class="doc-sheet theme-newspaper ratio-a4 origin-top-left">
+            <!-- Konten dokumen dirender oleh JavaScript -->
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ========================================================================
+       OVERLAY LOADING EKSPOR & NOTIFIKASI TOAST
+       ======================================================================== -->
+  <div
+    id="loading-overlay"
+    class="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs hidden items-center justify-center p-4"
+  >
+    <div class="bg-white rounded-2xl shadow-2xl border border-stone-200 max-w-sm w-full p-6 text-center space-y-3">
+      <div class="w-11 h-11 mx-auto rounded-full border-4 border-stone-200 border-t-stone-900 animate-spin"></div>
+      <h3 class="text-base font-bold text-stone-900">Memproses Dokumen</h3>
+      <p id="loading-message" class="text-xs text-stone-600 leading-relaxed">
+        Menyiapkan tipografi dan tekstur kertas resolusi tinggi...
+      </p>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+  <div id="text-move-menu" class="text-move-menu hidden" role="dialog" aria-label="Pindahkan teks terpilih">
+    <label for="move-target-select">Pindahkan ke</label>
+    <select id="move-target-select"></select>
+    <button type="button" onclick="moveSelectedText()">Tukar posisi</button>
+  </div>
+
+  <dialog id="export-dialog" aria-labelledby="export-dialog-title">
+    <div class="flex max-h-[85vh] w-[min(92vw,28rem)] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div class="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4">
+        <div>
+          <h2 id="export-dialog-title" class="text-sm font-bold text-stone-900">Unduh dokumen</h2>
+          <p id="export-dialog-description" class="mt-1 text-xs text-stone-500"></p>
+        </div>
+        <button type="button" onclick="closeExportDialog()" aria-label="Tutup" class="rounded-lg px-2 py-1 text-lg leading-none text-stone-500 hover:bg-stone-100">×</button>
+      </div>
+      <div class="space-y-3 overflow-y-auto p-5">
+        <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+          <input type="radio" name="export-range" value="all" checked onchange="toggleExportPageSelection()" class="mt-0.5 accent-stone-900" />
+          <span><strong class="block text-stone-900">Semua halaman</strong><span id="export-all-count" class="text-stone-500"></span></span>
+        </label>
+        <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+          <input type="radio" name="export-range" value="selected" onchange="toggleExportPageSelection()" class="mt-0.5 accent-stone-900" />
+          <span><strong class="block text-stone-900">Pilih halaman</strong><span class="text-stone-500">Centang halaman yang ingin diunduh.</span></span>
+        </label>
+        <div id="export-page-selection" class="hidden max-h-52 space-y-1 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2"></div>
+      </div>
+      <div class="flex justify-end gap-2 border-t border-stone-200 px-5 py-4">
+        <button type="button" onclick="closeExportDialog()" class="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50">Batal</button>
+        <button type="button" onclick="confirmExport()" class="rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800">Unduh</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Container Tersembunyi untuk Render Ekspor 1:1 Bebas Zoom -->
+  <div id="export-staging" aria-hidden="true"></div>
+
+  <!-- ========================================================================
+       LOGIKA APLIKASI JAVASCRIPT
+       ======================================================================== -->
+  <script src="app.js"></script>
+</body>
+</html>

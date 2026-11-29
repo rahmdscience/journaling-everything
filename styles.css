@@ -1,0 +1,855 @@
+    /* ==========================================================================
+       1. BASE UI & WORKSPACE STYLES
+       ========================================================================== */
+    :root {
+      --ui-bg: #f3f1ed;
+      --ui-panel: #ffffff;
+      --ui-border: #e2dfd7;
+      --ui-ink: #1c1917;
+      --ui-accent: #8c2d19;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--ui-bg);
+      color: var(--ui-ink);
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(120, 113, 108, 0.35);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(120, 113, 108, 0.55);
+    }
+
+    /* Drafting table dot-grid background for Preview Stage */
+    .preview-stage-bg {
+      background-color: #e6e2da;
+      background-image: radial-gradient(#c7c1b5 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+
+    /* ==========================================================================
+       2. DOCUMENT CANVAS BASE & ASPECT RATIOS
+       ========================================================================== */
+    .doc-sheet {
+      width: 794px; /* Standar lebar A4 pada 96 DPI */
+      position: relative;
+      box-sizing: border-box;
+      overflow: hidden;
+      transition: background-color 0.25s ease, color 0.25s ease;
+      box-shadow:
+        0 24px 55px -12px rgba(24, 20, 16, 0.28),
+        0 6px 18px -4px rgba(24, 20, 16, 0.12);
+    }
+
+    .doc-sheet.ratio-a4 {
+      min-height: 1123px;
+    }
+
+    .doc-sheet.ratio-auto {
+      min-height: 620px;
+    }
+
+    /* Inline SVG noise/paper fiber overlays (100% bebas CORS untuk html2canvas) */
+    .paper-texture-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .doc-content-layer {
+      position: relative;
+      z-index: 2;
+      height: 100%;
+    }
+
+    .doc-body.doc-columns-1,
+    .doc-body.doc-columns-2,
+    .doc-body.doc-columns-3,
+    .doc-body.doc-columns-4,
+    .doc-body.doc-columns-5 {
+      display: grid;
+      grid-template-columns: repeat(var(--layout-columns, 1), minmax(0, 1fr));
+      grid-template-rows: repeat(var(--layout-rows, 1), minmax(0, 1fr));
+      gap: 22px;
+      align-content: start;
+    }
+
+    .doc-grid-cell {
+      position: relative;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .grid-drag-handle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 3;
+      padding: 2px 6px;
+      border: 1px solid rgba(120, 113, 108, 0.3);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.78);
+      color: #57534e;
+      font: 700 12px/1.2 sans-serif;
+      cursor: grab;
+      touch-action: none;
+      opacity: 0.45;
+    }
+
+    .doc-grid-cell:hover .grid-drag-handle {
+      opacity: 1;
+    }
+
+    .grid-drag-handle.is-dragging {
+      cursor: grabbing;
+      opacity: 1;
+    }
+
+    .doc-grid-cell.is-drop-target {
+      outline: 2px dashed rgba(120, 113, 108, 0.75);
+      outline-offset: 3px;
+    }
+
+    .author-instagram {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .author-instagram:hover {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .paper-watermark {
+      position: absolute;
+      inset: 14px;
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    .paper-watermark span {
+      position: absolute;
+      display: block;
+      padding: 3px 6px;
+      border: 1px solid rgba(92, 64, 51, 0.24);
+      background: rgba(255, 252, 245, 0.44);
+      color: rgba(73, 52, 40, 0.68);
+      font: 600 9px/1.2 Inter, sans-serif;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .paper-watermark span:nth-child(1) { top: 0; left: 0; }
+    .paper-watermark span:nth-child(2) { top: 0; right: 0; }
+    .paper-watermark span:nth-child(3) { bottom: 0; left: 0; }
+    .paper-watermark span:nth-child(4) { bottom: 0; right: 0; }
+
+    .doc-body p {
+      margin-top: 0;
+      margin-bottom: 0.95em;
+    }
+
+    .text-move-menu {
+      position: fixed;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      max-width: calc(100vw - 16px);
+      padding: 8px;
+      border: 1px solid #d6d3d1;
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 10px 30px rgba(28, 25, 23, 0.18);
+      font: 600 11px/1.3 Inter, sans-serif;
+    }
+
+    .text-move-menu select,
+    .text-move-menu button {
+      min-height: 32px;
+      border: 1px solid #d6d3d1;
+      border-radius: 8px;
+      padding: 5px 8px;
+      background: #fff;
+      color: #292524;
+      font: inherit;
+    }
+
+    .text-move-menu button {
+      border-color: #292524;
+      background: #292524;
+      color: #fff;
+      cursor: pointer;
+    }
+
+    @media (max-width: 560px) {
+      .doc-body.doc-columns-4,
+      .doc-body.doc-columns-5 {
+        gap: 8px;
+        font-size: 0.82em !important;
+      }
+
+      .text-move-menu {
+        flex-wrap: wrap;
+      }
+    }
+
+    .doc-sheet.font-custom .doc-content-layer,
+    .doc-sheet.font-custom .doc-content-layer * {
+      font-family: var(--selected-font) !important;
+    }
+
+    .doc-body h1,
+    .doc-body h2,
+    .doc-body h3,
+    .doc-body blockquote,
+    .doc-body pre,
+    .doc-body ul,
+    .doc-body ol {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .doc-body ul {
+      list-style-type: disc;
+      padding-left: 1.4em;
+      margin-bottom: 1em;
+    }
+    .doc-body ol {
+      list-style-type: decimal;
+      padding-left: 1.4em;
+      margin-bottom: 1em;
+    }
+    .doc-body li {
+      margin-bottom: 0.35em;
+    }
+
+    /* Drop cap span styling (kompatibel sempurna dengan html2canvas) */
+    .dropcap-char {
+      float: left;
+      font-size: 3.55em;
+      line-height: 0.82;
+      padding-top: 0.06em;
+      padding-right: 0.14em;
+      padding-bottom: 0.04em;
+      font-weight: 700;
+    }
+
+    /* ==========================================================================
+       3. TEMA 1: KORAN KLASIK (NEWSPAPER)
+       ========================================================================== */
+    .theme-newspaper {
+      background-color: #f4efe4;
+      color: #1c1917;
+      font-family: 'Lora', Georgia, serif;
+      padding: 44px 48px 48px;
+    }
+    .theme-newspaper .paper-texture-layer {
+      background-image:
+        radial-gradient(rgba(120, 95, 65, 0.06) 1px, transparent 0),
+        linear-gradient(180deg, rgba(255, 252, 245, 0.45) 0%, rgba(226, 215, 193, 0.35) 100%);
+      background-size: 14px 14px, 100% 100%;
+      box-shadow: inset 0 0 45px rgba(138, 118, 88, 0.16);
+    }
+    .theme-newspaper .news-masthead {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      line-height: 1.02;
+    }
+    .theme-newspaper .news-double-rule {
+      border-top: 3px solid #1c1917;
+      border-bottom: 1px solid #1c1917;
+      height: 6px;
+    }
+    .theme-newspaper .news-double-rule-bottom {
+      border-top: 1px solid #1c1917;
+      border-bottom: 3px solid #1c1917;
+      height: 6px;
+    }
+    .theme-newspaper .news-headline {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.01em;
+    }
+    .theme-newspaper .news-subheadline {
+      font-family: 'Lora', Georgia, serif;
+      font-style: italic;
+      color: #3f3a36;
+    }
+    .theme-newspaper .doc-columns-2,
+    .theme-newspaper .doc-columns-3 {
+      column-rule: 1px solid rgba(28, 25, 23, 0.28);
+    }
+    .theme-newspaper .doc-body h1,
+    .theme-newspaper .doc-body h2 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 700;
+      font-size: 1.25em;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      border-bottom: 1px solid rgba(28, 25, 23, 0.35);
+      padding-bottom: 4px;
+      margin-top: 1.1em;
+      margin-bottom: 0.55em;
+    }
+    .theme-newspaper .doc-body h3 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 700;
+      font-size: 1.08em;
+      margin-top: 0.9em;
+      margin-bottom: 0.4em;
+    }
+    .theme-newspaper .doc-body blockquote {
+      border-top: 1.5px solid #1c1917;
+      border-bottom: 1.5px solid #1c1917;
+      padding: 10px 6px;
+      margin: 1.1em 0;
+      font-family: 'Playfair Display', Georgia, serif;
+      font-style: italic;
+      font-size: 1.12em;
+      line-height: 1.38;
+      text-align: center;
+      color: #1c1917;
+    }
+    .theme-newspaper .doc-body hr {
+      border: none;
+      border-top: 1px solid rgba(28, 25, 23, 0.4);
+      margin: 1.2em auto;
+      width: 45%;
+    }
+    .theme-newspaper .dropcap-char {
+      font-family: 'Playfair Display', Georgia, serif;
+      color: #1c1917;
+    }
+
+    /* ==========================================================================
+       4. TEMA 2: MAJALAH EDITORIAL (MAGAZINE)
+       ========================================================================== */
+    .theme-magazine {
+      background-color: #fcfbf9;
+      color: #18181b;
+      font-family: 'Lora', Georgia, serif;
+      padding: 58px 64px 56px;
+    }
+    .theme-magazine .paper-texture-layer {
+      background: linear-gradient(180deg, #ffffff 0%, #faf8f4 100%);
+    }
+    .theme-magazine .mag-kicker {
+      font-family: 'Inter', sans-serif;
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+    }
+    .theme-magazine .mag-headline {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 700;
+      line-height: 1.08;
+      letter-spacing: -0.02em;
+      color: #111111;
+    }
+    .theme-magazine .mag-lead {
+      font-family: 'Lora', Georgia, serif;
+      font-size: 1.16em;
+      line-height: 1.55;
+      color: #44403c;
+    }
+    .theme-magazine .doc-columns-2,
+    .theme-magazine .doc-columns-3 {
+      column-rule: 1px solid rgba(24, 24, 27, 0.12);
+    }
+    .theme-magazine .doc-body h1,
+    .theme-magazine .doc-body h2 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 700;
+      font-size: 1.38em;
+      line-height: 1.25;
+      margin-top: 1.35em;
+      margin-bottom: 0.5em;
+      color: #111111;
+    }
+    .theme-magazine .doc-body h3 {
+      font-family: 'Inter', sans-serif;
+      font-weight: 600;
+      font-size: 0.95em;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      margin-top: 1.2em;
+      margin-bottom: 0.45em;
+      color: var(--mag-accent, #9f1239);
+    }
+    .theme-magazine .doc-body blockquote {
+      position: relative;
+      margin: 1.4em 0;
+      padding: 14px 18px 14px 22px;
+      border-left: 3px solid var(--mag-accent, #9f1239);
+      background-color: rgba(159, 18, 57, 0.035);
+      font-family: 'Playfair Display', Georgia, serif;
+      font-style: italic;
+      font-size: 1.2em;
+      line-height: 1.45;
+      color: #1f1d1b;
+    }
+    .theme-magazine .doc-body hr {
+      border: none;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(24, 24, 27, 0.25), transparent);
+      margin: 1.6em 0;
+    }
+    .theme-magazine .dropcap-char {
+      font-family: 'Playfair Display', Georgia, serif;
+      color: var(--mag-accent, #9f1239);
+    }
+
+    /* ==========================================================================
+       5. TEMA 3: MESIN KETIK (TYPEWRITER)
+       ========================================================================== */
+    .theme-typewriter {
+      background-color: #f7f5f0;
+      color: #242321;
+      font-family: 'Courier Prime', 'Courier New', monospace;
+      padding: 64px 74px 60px;
+    }
+    .theme-typewriter .paper-texture-layer {
+      background-image:
+        radial-gradient(rgba(60, 55, 45, 0.045) 1px, transparent 0),
+        linear-gradient(90deg, rgba(214, 208, 196, 0.18) 0%, transparent 6%, transparent 94%, rgba(214, 208, 196, 0.18) 100%);
+      background-size: 11px 11px, 100% 100%;
+      box-shadow: inset 0 0 36px rgba(145, 136, 118, 0.14);
+    }
+    .theme-typewriter .tw-title {
+      font-family: 'Special Elite', 'Courier Prime', monospace;
+      letter-spacing: 0.04em;
+      line-height: 1.24;
+    }
+    .theme-typewriter .tw-stamp {
+      font-family: 'Special Elite', monospace;
+      border: 2px solid var(--tw-ribbon, #242321);
+      color: var(--tw-ribbon, #242321);
+      padding: 3px 10px;
+      display: inline-block;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      font-size: 11px;
+      transform: rotate(-1.5deg);
+    }
+    .theme-typewriter .doc-columns-2,
+    .theme-typewriter .doc-columns-3 {
+      column-rule: 1px dashed rgba(36, 35, 33, 0.35);
+    }
+    .theme-typewriter .doc-body h1,
+    .theme-typewriter .doc-body h2 {
+      font-family: 'Special Elite', monospace;
+      font-size: 1.18em;
+      text-transform: uppercase;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+      margin-top: 1.3em;
+      margin-bottom: 0.6em;
+      color: var(--tw-ribbon, #242321);
+    }
+    .theme-typewriter .doc-body h3 {
+      font-family: 'Courier Prime', monospace;
+      font-weight: 700;
+      font-size: 1.05em;
+      margin-top: 1.1em;
+      margin-bottom: 0.45em;
+      color: var(--tw-ribbon, #242321);
+    }
+    .theme-typewriter .doc-body strong {
+      color: var(--tw-ribbon, #242321);
+    }
+    .theme-typewriter .doc-body blockquote {
+      margin: 1.2em 0;
+      padding: 8px 14px;
+      border-left: 2px dashed var(--tw-ribbon, #242321);
+      background-color: rgba(36, 35, 33, 0.03);
+      font-style: italic;
+    }
+    .theme-typewriter .doc-body hr {
+      border: none;
+      border-top: 1.5px dashed rgba(36, 35, 33, 0.5);
+      margin: 1.4em 0;
+    }
+    .theme-typewriter .dropcap-char {
+      font-family: 'Special Elite', monospace;
+      color: var(--tw-ribbon, #242321);
+      font-size: 3.1em;
+    }
+
+    /* ==========================================================================
+       6. TEMA 4: KERTAS JADUL (VINTAGE PARCHMENT)
+       ========================================================================== */
+    .theme-parchment {
+      background-color: #ead7b7;
+      color: #382415;
+      font-family: 'EB Garamond', Georgia, serif;
+      padding: 56px 62px 54px;
+    }
+    .theme-parchment .paper-texture-layer {
+      background-image:
+        radial-gradient(ellipse at 18% 15%, rgba(139, 90, 43, 0.14) 0%, transparent 45%),
+        radial-gradient(ellipse at 85% 82%, rgba(112, 66, 24, 0.18) 0%, transparent 50%),
+        radial-gradient(ellipse at 72% 24%, rgba(160, 112, 58, 0.1) 0%, transparent 35%),
+        radial-gradient(rgba(92, 58, 26, 0.07) 1px, transparent 0);
+      background-size: 100% 100%, 100% 100%, 100% 100%, 12px 12px;
+      box-shadow:
+        inset 0 0 85px rgba(101, 63, 28, 0.42),
+        inset 0 0 24px rgba(74, 43, 16, 0.25);
+    }
+    .theme-parchment .parchment-frame {
+      border: 1px solid rgba(56, 36, 21, 0.38);
+      padding: 28px 32px;
+      min-height: 100%;
+      position: relative;
+    }
+    .theme-parchment .parchment-frame::before {
+      content: '';
+      position: absolute;
+      inset: 4px;
+      border: 1px solid rgba(56, 36, 21, 0.18);
+      pointer-events: none;
+    }
+    .theme-parchment .parchment-title {
+      font-family: 'Cinzel', Georgia, serif;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      line-height: 1.2;
+      color: #2c1a0e;
+    }
+    .theme-parchment .antique-seal {
+      border: 1.5px solid rgba(118, 42, 24, 0.65);
+      color: #762a18;
+      font-family: 'Cinzel', serif;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      padding: 4px 12px;
+      border-radius: 9999px;
+      display: inline-block;
+      background: rgba(118, 42, 24, 0.05);
+    }
+    .theme-parchment .doc-columns-2,
+    .theme-parchment .doc-columns-3 {
+      column-rule: 1px solid rgba(56, 36, 21, 0.25);
+    }
+    .theme-parchment .doc-body h1,
+    .theme-parchment .doc-body h2 {
+      font-family: 'Cinzel', Georgia, serif;
+      font-weight: 700;
+      font-size: 1.22em;
+      letter-spacing: 0.05em;
+      color: #2c1a0e;
+      margin-top: 1.25em;
+      margin-bottom: 0.5em;
+      text-align: center;
+    }
+    .theme-parchment .doc-body h3 {
+      font-family: 'EB Garamond', Georgia, serif;
+      font-weight: 700;
+      font-style: italic;
+      font-size: 1.12em;
+      margin-top: 1em;
+      margin-bottom: 0.4em;
+    }
+    .theme-parchment .doc-body blockquote {
+      margin: 1.2em 12px;
+      padding: 10px 16px;
+      border-left: 2px solid rgba(118, 42, 24, 0.55);
+      border-right: 2px solid rgba(118, 42, 24, 0.55);
+      font-style: italic;
+      font-size: 1.1em;
+      text-align: center;
+      color: #4a2e19;
+    }
+    .theme-parchment .doc-body hr {
+      border: none;
+      border-top: 1px solid rgba(56, 36, 21, 0.35);
+      margin: 1.4em auto;
+      width: 55%;
+    }
+    .theme-parchment .dropcap-char {
+      font-family: 'Cinzel', Georgia, serif;
+      color: #762a18;
+      font-size: 3.6em;
+    }
+
+    /* ==========================================================================
+       7. TEMA 5: BUKU SASTRA (CLASSIC NOVEL)
+       ========================================================================== */
+    .theme-novel {
+      background-color: #faf6ee;
+      color: #292524;
+      font-family: 'EB Garamond', Georgia, serif;
+      padding: 56px 76px 52px;
+    }
+    .theme-novel .paper-texture-layer {
+      background: linear-gradient(90deg, rgba(214, 206, 190, 0.25) 0%, rgba(250, 246, 238, 0) 5%, rgba(250, 246, 238, 0) 95%, rgba(214, 206, 190, 0.2) 100%);
+    }
+    .theme-novel .novel-running-head {
+      font-family: 'EB Garamond', Georgia, serif;
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #78716c;
+    }
+    .theme-novel .novel-chapter-title {
+      font-family: 'EB Garamond', Georgia, serif;
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      line-height: 1.22;
+      color: #1c1917;
+    }
+    .theme-novel .doc-body p + p {
+      text-indent: 1.65em;
+    }
+    .theme-novel .doc-columns-2,
+    .theme-novel .doc-columns-3 {
+      column-rule: 1px solid rgba(41, 37, 36, 0.14);
+    }
+    .theme-novel .doc-body h1,
+    .theme-novel .doc-body h2 {
+      font-family: 'EB Garamond', Georgia, serif;
+      font-weight: 600;
+      font-size: 1.32em;
+      text-align: center;
+      margin-top: 1.4em;
+      margin-bottom: 0.65em;
+      letter-spacing: 0.04em;
+    }
+    .theme-novel .doc-body h3 {
+      font-family: 'EB Garamond', Georgia, serif;
+      font-style: italic;
+      font-weight: 600;
+      font-size: 1.12em;
+      margin-top: 1.1em;
+      margin-bottom: 0.4em;
+    }
+    .theme-novel .doc-body blockquote {
+      margin: 1.25em 1.5em;
+      font-style: italic;
+      color: #44403c;
+      font-size: 1.06em;
+    }
+    .theme-novel .doc-body hr {
+      border: none;
+      text-align: center;
+      margin: 1.5em 0;
+    }
+    .theme-novel .doc-body hr::after {
+      content: '⁂';
+      color: #78716c;
+      font-size: 1.2em;
+      letter-spacing: 0.4em;
+    }
+    .theme-novel .dropcap-char {
+      font-family: 'EB Garamond', Georgia, serif;
+      font-weight: 600;
+      color: #1c1917;
+    }
+
+    /* ==========================================================================
+       8. TEMA 6: JURNAL MINIMALIS (MODERN SWISS)
+       ========================================================================== */
+    .theme-swiss {
+      background-color: #ffffff;
+      color: #09090b;
+      font-family: 'Inter', -apple-system, sans-serif;
+      padding: 52px 56px 52px;
+    }
+    .theme-swiss .swiss-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.04;
+      color: #09090b;
+    }
+    .theme-swiss .doc-columns-2,
+    .theme-swiss .doc-columns-3 {
+      column-rule: 1px solid #e4e4e7;
+    }
+    .theme-swiss .doc-body h1,
+    .theme-swiss .doc-body h2 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 1.28em;
+      letter-spacing: -0.02em;
+      border-top: 2px solid #09090b;
+      padding-top: 8px;
+      margin-top: 1.35em;
+      margin-bottom: 0.55em;
+    }
+    .theme-swiss .doc-body h3 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 600;
+      font-size: 1.04em;
+      margin-top: 1.1em;
+      margin-bottom: 0.4em;
+    }
+    .theme-swiss .doc-body blockquote {
+      margin: 1.3em 0;
+      padding: 12px 16px;
+      border-left: 4px solid var(--swiss-accent, #dc2626);
+      background-color: #f4f4f5;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 500;
+      font-size: 1.1em;
+      line-height: 1.42;
+    }
+    .theme-swiss .doc-body hr {
+      border: none;
+      border-top: 1.5px solid #09090b;
+      margin: 1.5em 0;
+    }
+    .theme-swiss .dropcap-char {
+      font-family: 'Space Grotesk', sans-serif;
+      color: var(--swiss-accent, #dc2626);
+      font-size: 3.3em;
+    }
+
+    /* ==========================================================================
+       9. PRINT MEDIA QUERY (CETAK LANGSUNG BROWSER)
+       ========================================================================== */
+    @media print {
+      body {
+        background: #ffffff !important;
+      }
+      #app-header,
+      #editor-panel,
+      #preview-toolbar,
+      #toast-container,
+      #loading-overlay {
+        display: none !important;
+      }
+      #main-workspace,
+      #preview-panel,
+      #preview-viewport,
+      #canvas-scale-wrapper {
+        display: block !important;
+        position: static !important;
+        width: auto !important;
+        height: auto !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        background: none !important;
+        transform: none !important;
+      }
+      #document-canvas {
+        transform: none !important;
+        box-shadow: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 auto !important;
+      }
+    }
+
+#export-staging {
+  position: fixed;
+  left: -99999px;
+  top: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+#export-dialog {
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+#export-dialog::backdrop {
+  background: rgba(28, 25, 23, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.paper-distressed .paper-texture-layer {
+  background-image:
+    radial-gradient(ellipse at 12% 18%, rgba(80, 52, 32, 0.15) 0%, transparent 28%),
+    radial-gradient(ellipse at 88% 78%, rgba(80, 52, 32, 0.12) 0%, transparent 32%),
+    repeating-linear-gradient(172deg, transparent 0 47px, rgba(86, 62, 42, 0.055) 48px, transparent 50px);
+  mix-blend-mode: multiply;
+}
+
+.paper-aged {
+  background-color: #e8d8ba;
+}
+.paper-aged .paper-texture-layer {
+  background-image:
+    radial-gradient(ellipse at 8% 10%, rgba(120, 72, 28, 0.25), transparent 25%),
+    radial-gradient(ellipse at 92% 91%, rgba(120, 72, 28, 0.22), transparent 30%),
+    radial-gradient(rgba(99, 69, 37, 0.09) 0.7px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 9px 9px;
+  box-shadow: inset 0 0 75px rgba(90, 55, 22, 0.23);
+  mix-blend-mode: multiply;
+}
+
+.paper-binder {
+  padding-left: 78px !important;
+}
+.paper-binder .paper-texture-layer {
+  background-image:
+    radial-gradient(circle, #d6d1c7 0 6px, rgba(95, 78, 60, 0.34) 6.5px 7.5px, transparent 8px),
+    linear-gradient(90deg, transparent 48px, rgba(185, 76, 63, 0.4) 49px, rgba(185, 76, 63, 0.4) 51px, transparent 52px);
+  background-size: 46px 92px, 100% 100%;
+  background-position: 0 38px, 0 0;
+  background-repeat: repeat-y, no-repeat;
+}
+
+.paper-parchment {
+  background-color: #ead7b7;
+}
+.paper-parchment .paper-texture-layer {
+  background-image:
+    radial-gradient(ellipse at 15% 12%, rgba(141, 91, 45, 0.15), transparent 38%),
+    radial-gradient(ellipse at 82% 86%, rgba(112, 66, 24, 0.18), transparent 42%),
+    repeating-linear-gradient(0deg, rgba(108, 75, 43, 0.035) 0 1px, transparent 1px 5px);
+  box-shadow: inset 0 0 65px rgba(101, 63, 28, 0.28);
+  mix-blend-mode: multiply;
+}
+
+.paper-kraft {
+  background-color: #c9a477;
+  color: #332317;
+}
+.paper-kraft .paper-texture-layer {
+  background-image:
+    repeating-linear-gradient(25deg, rgba(74, 48, 25, 0.055) 0 1px, transparent 1px 4px),
+    radial-gradient(rgba(57, 39, 23, 0.13) 0.7px, transparent 1px);
+  background-size: 100% 100%, 8px 8px;
+  box-shadow: inset 0 0 60px rgba(71, 45, 19, 0.23);
+  mix-blend-mode: multiply;
+}
+
+.paper-washi .paper-texture-layer {
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0 5px, rgba(120, 108, 87, 0.075) 6px, transparent 7px),
+    repeating-linear-gradient(90deg, transparent 0 7px, rgba(120, 108, 87, 0.06) 8px, transparent 9px);
+  background-size: 100% 100%;
+  opacity: 0.9;
+  mix-blend-mode: multiply;
+}
