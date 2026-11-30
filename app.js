@@ -295,6 +295,11 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
      * 3. STATE APLIKASI
      */
     const STORAGE_KEY = 'kertas_aksara_state_v1';
+    const WORKSPACE_STORAGE_KEY = 'kertas_aksara_documents_v1';
+    const WORKSPACE_BACKUP_FORMAT = 'kertas-aksara-workspace-backup';
+    const WORKSPACE_BACKUP_VERSION = 1;
+    const DOCUMENT_VERSION_LIMIT = 10;
+    const SAVE_DEBOUNCE_MS = 350;
     const PAGE_SIZES = {
       a3: { label: 'A3 Portrait', width: 1123, height: 1587 },
       a4: { label: 'A4 Portrait', width: 794, height: 1123 },
@@ -308,6 +313,8 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       tiktok: { label: 'TikTok 9:16', width: 1080, height: 1920 },
       auto: { label: 'Panjang Otomatis', width: 794, height: null }
     };
+    const EXPORT_MARGINS_MM = new Set([0, 5, 10, 15, 20]);
+    const PAGE_NUMBER_MIN_MARGIN_MM = 10;
     const SOCIAL_PAGE_SIZES = new Set([
       'instagram-story',
       'instagram-post',
@@ -348,24 +355,60 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       zoomMode: 'fit', // 'fit' | number (e.g., 0.75, 1)
       currentScale: 1
     };
+    const DEFAULT_APP_STATE = JSON.parse(JSON.stringify(state));
     let selectedGridSlot = null;
     let pointerDrag = null;
     let pendingExportFormat = null;
+    let printOriginalSlide = null;
     let markdownContentCache = {
       source: null,
       blocks: [],
       wordCount: 0
     };
     let effectiveMaxWordsPerPage = null;
+    const CONTENT_HISTORY_LIMIT = 80;
+    const CONTENT_HISTORY_MAX_CHARS = 2000000;
+    const TYPING_HISTORY_WINDOW_MS = 700;
+    let contentHistory = [];
+    let contentHistoryIndex = -1;
+    let activeCanvasEdit = null;
+    let documents = [];
+    let activeDocumentId = null;
+    let selectedRenameDocumentId = null;
+    let selectedVersionDocumentId = null;
+    let selectedRestoreVersionId = null;
+    let saveTimer = null;
+    let hasPendingSave = false;
+    let storageBlocked = false;
+    let workspaceNeedsMigration = false;
+    let pendingStorageWarning = '';
+    let lastSaveErrorAt = 0;
 
     /**
      * 4. INISIALISASI APLIKASI
      */
     window.addEventListener('DOMContentLoaded', () => {
       loadSavedState();
+      initializeContentHistory();
       buildThemeCards();
       syncControlsFromState();
       renderDocument();
+      renderDocumentList();
+      updateWorkspaceHeader();
+      if (workspaceNeedsMigration) {
+        if (persistWorkspaceNow()) {
+          workspaceNeedsMigration = false;
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+          } catch (error) {
+            console.warn('Data lama berhasil dimigrasikan, tetapi kunci lama tidak dapat dibersihkan:', error);
+          }
+        }
+      }
+      if (pendingStorageWarning) {
+        setWorkspaceSaveStatus('error', 'Penyimpanan bermasalah', pendingStorageWarning);
+        showToast(pendingStorageWarning, 'error');
+      }
 
       // Pantau perubahan ukuran layar agar mode Zoom "Fit" selalu presisi
       const viewport = document.getElementById('preview-viewport');
@@ -377,6 +420,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         });
         observer.observe(viewport);
       }
+      if (!workspaceNeedsMigration && !pendingStorageWarning) {
+        setWorkspaceSaveStatus('saved', 'Tersimpan');
+      }
 
       window.addEventListener('resize', () => {
         if (state.zoomMode === 'fit') {
@@ -385,49 +431,682 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       });
 
       setupTextMovement();
+      setupWorkspaceManager();
       document.getElementById('export-dialog').addEventListener('close', () => {
         pendingExportFormat = null;
       });
+      document.getElementById('document-manager-dialog').addEventListener('close', () => {
+        document.getElementById('document-search').value = '';
+        renderDocumentList();
+      });
+      document.getElementById('version-dialog').addEventListener('close', () => {
+        selectedVersionDocumentId = null;
+        selectedRestoreVersionId = null;
+      });
+      document.getElementById('rename-dialog').addEventListener('close', () => {
+        selectedRenameDocumentId = null;
+      });
+      window.addEventListener('pagehide', flushPendingSave);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushPendingSave();
+      });
     });
+
+    function cloneJson(value) {
+      return JSON.parse(JSON.stringify(value));
+    }
+
+    function createDocumentId() {
+      return `doc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    function normalizeAppState(savedState) {
+      if (!savedState || typeof savedState !== 'object' || Array.isArray(savedState) ||
+        typeof savedState.content !== 'string') {
+        throw new Error('Data dokumen tidak memiliki naskah yang valid.');
+      }
+
+      const normalized = {
+        ...DEFAULT_APP_STATE,
+        ...savedState,
+        themeAccents: {
+          ...DEFAULT_APP_STATE.themeAccents,
+          ...(savedState.themeAccents && typeof savedState.themeAccents === 'object' &&
+            !Array.isArray(savedState.themeAccents)
+            ? savedState.themeAccents
+            : {})
+        }
+      };
+      for (const key of ['publication', 'headline', 'subheadline', 'author', 'date']) {
+        if (typeof normalized[key] !== 'string') normalized[key] = DEFAULT_APP_STATE[key];
+      }
+      if (normalized.pageRatio === 'poster') normalized.pageRatio = 'instagram-post';
+      if (!PAGE_SIZES[normalized.pageRatio]) normalized.pageRatio = 'a4';
+      if (!['classic', 'distressed', 'aged', 'binder', 'parchment', 'kraft', 'washi'].includes(normalized.paperStyle)) {
+        normalized.paperStyle = 'classic';
+      }
+      if (!AVAILABLE_FONTS.has(normalized.fontFamily) && normalized.fontFamily !== 'theme') {
+        normalized.fontFamily = 'theme';
+      }
+      normalized.columns = Math.min(5, Math.max(1, Number(normalized.columns) || 1));
+      normalized.rows = Math.min(5, Math.max(1, Number(normalized.rows) || 1));
+      normalized.maxWordsPerPage = Math.min(2000, Math.max(50, Number(normalized.maxWordsPerPage) || 300));
+      normalized.slideCount = Math.min(10, Math.max(1, Number(normalized.slideCount) || 1));
+      normalized.currentSlide = Math.min(
+        normalized.slideCount - 1,
+        Math.max(0, Number(normalized.currentSlide) || 0)
+      );
+      if (!normalized.slideLayouts || typeof normalized.slideLayouts !== 'object' ||
+        Array.isArray(normalized.slideLayouts)) {
+        normalized.slideLayouts = {};
+      }
+      return cloneJson(normalized);
+    }
+
+    function createDocumentRecord(name, documentState, options = {}) {
+      const now = new Date().toISOString();
+      return {
+        id: options.id || createDocumentId(),
+        name: typeof name === 'string' ? name.slice(0, 120) : '',
+        createdAt: options.createdAt || now,
+        updatedAt: options.updatedAt || now,
+        archivedAt: options.archivedAt || null,
+        state: cloneJson(documentState),
+        versions: Array.isArray(options.versions) ? options.versions.slice(-DOCUMENT_VERSION_LIMIT) : []
+      };
+    }
+
+    function createBlankDocumentRecord(baseState = state) {
+      const blankState = cloneJson(baseState);
+      Object.assign(blankState, {
+        publication: '',
+        headline: 'Dokumen baru',
+        subheadline: '',
+        author: '',
+        date: '',
+        content: '',
+        currentSlide: 0,
+        slideCount: 1,
+        slideLayouts: {}
+      });
+      return createDocumentRecord('', blankState);
+    }
+
+    function normalizeVersion(version) {
+      if (!version || typeof version !== 'object' || typeof version.state !== 'object') {
+        throw new Error('Riwayat versi dokumen tidak valid.');
+      }
+      return {
+        id: typeof version.id === 'string' ? version.id : createDocumentId(),
+        label: typeof version.label === 'string' ? version.label.slice(0, 120) : 'Versi tersimpan',
+        createdAt: typeof version.createdAt === 'string' ? version.createdAt : new Date().toISOString(),
+        state: normalizeAppState(version.state)
+      };
+    }
+
+    function normalizeDocumentRecord(record) {
+      if (!record || typeof record !== 'object' || typeof record.id !== 'string') {
+        throw new Error('Daftar dokumen lokal tidak valid.');
+      }
+      const versions = Array.isArray(record.versions)
+        ? record.versions.slice(-DOCUMENT_VERSION_LIMIT).map(normalizeVersion)
+        : [];
+      return createDocumentRecord(
+        typeof record.name === 'string' ? record.name : '',
+        normalizeAppState(record.state),
+        {
+          id: record.id,
+          createdAt: typeof record.createdAt === 'string' ? record.createdAt : undefined,
+          updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : undefined,
+          archivedAt: typeof record.archivedAt === 'string' ? record.archivedAt : null,
+          versions
+        }
+      );
+    }
+
+    function getDocumentName(record) {
+      return record.name.trim() || record.state.headline.trim() || 'Dokumen tanpa judul';
+    }
+
+    function setWorkspaceSaveStatus(status, message, detail = '') {
+      const container = document.getElementById('workspace-save-status');
+      const text = document.getElementById('workspace-save-status-text');
+      if (!container || !text) return;
+      container.dataset.status = status;
+      container.title = detail;
+      text.textContent = message;
+    }
 
     function loadSavedState() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          state = {
-            ...state,
-            ...parsed,
-            themeAccents: {
-              ...state.themeAccents,
-              ...(parsed.themeAccents || {})
-            }
-          };
-          if (state.pageRatio === 'poster') state.pageRatio = 'instagram-post';
-          if (!PAGE_SIZES[state.pageRatio]) state.pageRatio = 'a4';
-          if (!['classic', 'distressed', 'aged', 'binder', 'parchment', 'kraft', 'washi'].includes(state.paperStyle)) {
-            state.paperStyle = 'classic';
+        const workspaceRaw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+        if (workspaceRaw !== null) {
+          const workspace = JSON.parse(workspaceRaw);
+          if (workspace.version !== 1 || !Array.isArray(workspace.documents)) {
+            throw new Error('Format perpustakaan dokumen lokal tidak dikenali.');
           }
-          if (!AVAILABLE_FONTS.has(state.fontFamily) && state.fontFamily !== 'theme') {
-            state.fontFamily = 'theme';
+          documents = workspace.documents.map(normalizeDocumentRecord);
+          if (documents.length === 0) throw new Error('Perpustakaan dokumen lokal kosong atau rusak.');
+          const preferred = documents.find((item) => item.id === workspace.activeDocumentId && !item.archivedAt);
+          const firstActive = documents.find((item) => !item.archivedAt);
+          let active = preferred || firstActive;
+          if (!active) {
+            active = createBlankDocumentRecord(documents[0].state);
+            documents.unshift(active);
+            workspaceNeedsMigration = true;
           }
-          state.columns = Math.min(5, Math.max(1, Number(state.columns) || 1));
-          state.rows = Math.min(5, Math.max(1, Number(state.rows) || 1));
-          state.maxWordsPerPage = Math.min(2000, Math.max(50, Number(state.maxWordsPerPage) || 300));
-          state.slideCount = Math.min(10, Math.max(1, Number(state.slideCount) || 1));
-          state.currentSlide = Math.min(state.slideCount - 1, Math.max(0, Number(state.currentSlide) || 0));
-          if (!state.slideLayouts || typeof state.slideLayouts !== 'object') state.slideLayouts = {};
+          activeDocumentId = active.id;
+          state = normalizeAppState(active.state);
+          return;
         }
-      } catch (err) {
-        console.warn('Gagal memuat penyimpanan lokal:', err);
+
+        const legacyRaw = localStorage.getItem(STORAGE_KEY);
+        if (legacyRaw !== null) state = normalizeAppState(JSON.parse(legacyRaw));
+        const initialDocument = createDocumentRecord('', state);
+        documents = [initialDocument];
+        activeDocumentId = initialDocument.id;
+        workspaceNeedsMigration = true;
+      } catch (error) {
+        console.error('Gagal memuat perpustakaan dokumen lokal:', error);
+        storageBlocked = true;
+        let recoveredLegacy = false;
+        try {
+          const legacyRaw = localStorage.getItem(STORAGE_KEY);
+          if (legacyRaw !== null) {
+            state = normalizeAppState(JSON.parse(legacyRaw));
+            recoveredLegacy = true;
+          }
+        } catch (legacyError) {
+          console.warn('Penyimpanan dokumen lama juga gagal dibaca:', legacyError);
+        }
+        pendingStorageWarning = recoveredLegacy
+          ? `Perpustakaan dokumen gagal dibaca (${error.message}); dokumen lama dipulihkan sementara. Impor cadangan untuk memulihkan penyimpanan.`
+          : `Penyimpanan lokal gagal dibaca: ${error.message}. Impor cadangan untuk memulihkan dokumen.`;
+        documents = [createDocumentRecord('', state)];
+        activeDocumentId = documents[0].id;
+      }
+    }
+
+    function syncActiveDocumentState() {
+      const active = documents.find((item) => item.id === activeDocumentId);
+      if (!active) throw new Error('Dokumen aktif tidak ditemukan.');
+      active.state = cloneJson(state);
+      active.updatedAt = new Date().toISOString();
+    }
+
+    function persistWorkspaceNow() {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (storageBlocked) {
+        setWorkspaceSaveStatus('error', 'Penyimpanan perlu dipulihkan', pendingStorageWarning);
+        return false;
+      }
+
+      try {
+        syncActiveDocumentState();
+        const workspace = {
+          version: 1,
+          activeDocumentId,
+          documents
+        };
+        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspace));
+        hasPendingSave = false;
+        setWorkspaceSaveStatus(
+          'saved',
+          `Tersimpan ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`
+        );
+        updateWorkspaceHeader();
+        return true;
+      } catch (error) {
+        console.error('Gagal menyimpan perpustakaan dokumen lokal:', error);
+        hasPendingSave = true;
+        setWorkspaceSaveStatus(
+          'error',
+          'Gagal menyimpan',
+          `Perubahan belum tersimpan di browser: ${error.message}`
+        );
+        const now = Date.now();
+        if (now - lastSaveErrorAt > 5000) {
+          showToast('Perubahan belum tersimpan. Unduh cadangan sebelum menutup halaman.', 'error');
+          lastSaveErrorAt = now;
+        }
+        return false;
       }
     }
 
     function saveState() {
+      hasPendingSave = true;
+      setWorkspaceSaveStatus('pending', 'Menyimpan...');
+      updateWorkspaceHeader();
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(persistWorkspaceNow, SAVE_DEBOUNCE_MS);
+    }
+
+    function flushPendingSave() {
+      if (!hasPendingSave) return;
+      persistWorkspaceNow();
+    }
+
+    function formatDocumentDate(value) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime())
+        ? 'Waktu tidak diketahui'
+        : date.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+    }
+
+    function updateWorkspaceHeader() {
+      const active = documents.find((item) => item.id === activeDocumentId);
+      const name = document.getElementById('active-document-name');
+      if (name) {
+        const currentName = active && !active.name.trim()
+          ? state.headline.trim()
+          : active ? getDocumentName(active) : '';
+        name.textContent = currentName || 'Dokumen tanpa judul';
+      }
+    }
+
+    function renderDocumentList() {
+      const list = document.getElementById('document-list');
+      const search = document.getElementById('document-search');
+      const filter = document.getElementById('document-filter');
+      if (!list || !search || !filter) return;
+
+      const query = search.value.trim().toLocaleLowerCase('id-ID');
+      const filterValue = filter.value;
+      const matching = documents
+        .filter((record) => {
+          const archived = Boolean(record.archivedAt);
+          if (filterValue === 'active' && archived) return false;
+          if (filterValue === 'archived' && !archived) return false;
+          return getDocumentName(record).toLocaleLowerCase('id-ID').includes(query);
+        })
+        .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+
+      if (!matching.length) {
+        list.innerHTML = '<p class="rounded-xl border border-dashed border-stone-300 px-4 py-8 text-center text-xs text-stone-500">Tidak ada dokumen yang cocok.</p>';
+        return;
+      }
+
+      list.innerHTML = matching.map((record) => {
+        const isArchived = Boolean(record.archivedAt);
+        const isCurrent = record.id === activeDocumentId;
+        const label = isArchived ? 'Diarsipkan' : isCurrent ? 'Sedang dibuka' : 'Tersimpan';
+        const labelClass = isArchived
+          ? 'bg-stone-100 text-stone-600'
+          : isCurrent
+            ? 'bg-emerald-100 text-emerald-800'
+            : 'bg-amber-100 text-amber-800';
+        return `
+          <article class="workspace-document-row">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <h3 class="truncate text-sm font-semibold text-stone-900">${escapeHtml(getDocumentName(record))}</h3>
+                <p class="mt-1 text-[11px] text-stone-500">Diperbarui ${escapeHtml(formatDocumentDate(record.updatedAt))}</p>
+              </div>
+              <span class="shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${labelClass}">${label}</span>
+            </div>
+            <div class="mt-3 flex flex-wrap gap-1.5">
+              <button type="button" data-document-action="open" data-document-id="${escapeHtml(record.id)}" ${isArchived ? 'disabled' : ''}>Buka</button>
+              <button type="button" data-document-action="duplicate" data-document-id="${escapeHtml(record.id)}">Duplikat</button>
+              <button type="button" data-document-action="rename" data-document-id="${escapeHtml(record.id)}">Ganti nama</button>
+              <button type="button" data-document-action="versions" data-document-id="${escapeHtml(record.id)}">Versi (${record.versions.length})</button>
+              <button type="button" data-document-action="${isArchived ? 'restore' : 'archive'}" data-document-id="${escapeHtml(record.id)}">${isArchived ? 'Pulihkan' : 'Arsipkan'}</button>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function setupWorkspaceManager() {
+      document.getElementById('document-search').addEventListener('input', renderDocumentList);
+      document.getElementById('document-filter').addEventListener('change', renderDocumentList);
+      document.getElementById('document-list').addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-document-action]');
+        if (!button || button.disabled) return;
+        const { documentAction: action, documentId } = button.dataset;
+        if (action === 'open') openDocument(documentId);
+        if (action === 'duplicate') duplicateDocument(documentId);
+        if (action === 'rename') renameDocument(documentId);
+        if (action === 'versions') openDocumentVersions(documentId);
+        if (action === 'archive') archiveDocument(documentId);
+        if (action === 'restore') restoreDocument(documentId);
+      });
+      document.getElementById('version-list').addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-version-id]');
+        if (button) restoreDocumentVersion(button.dataset.versionId);
+      });
+    }
+
+    function openDocumentManager() {
+      if (activeCanvasEdit) commitCanvasBlockEdit();
+      flushPendingSave();
+      renderDocumentList();
+      const dialog = document.getElementById('document-manager-dialog');
+      if (typeof dialog.showModal !== 'function') {
+        showToast('Pengelola dokumen tidak didukung oleh browser ini.', 'error');
+        return;
+      }
+      dialog.showModal();
+    }
+
+    function closeDocumentManager() {
+      const dialog = document.getElementById('document-manager-dialog');
+      if (dialog.open) dialog.close();
+    }
+
+    function activateDocument(record) {
+      activeDocumentId = record.id;
+      state = normalizeAppState(record.state);
+      activeCanvasEdit = null;
+      initializeContentHistory();
+      buildThemeCards();
+      syncControlsFromState();
+      renderDocument();
+      updateWorkspaceHeader();
+    }
+
+    function openDocument(documentId) {
+      const record = documents.find((item) => item.id === documentId);
+      if (!record || record.archivedAt) return;
+      flushPendingSave();
+      activateDocument(record);
+      persistWorkspaceNow();
+      renderDocumentList();
+      closeDocumentManager();
+    }
+
+    function createNewDocument() {
+      flushPendingSave();
+      const record = createBlankDocumentRecord();
+      documents.unshift(record);
+      activateDocument(record);
+      const saved = persistWorkspaceNow();
+      renderDocumentList();
+      closeDocumentManager();
+      if (saved) showToast('Dokumen baru dibuat');
+    }
+
+    function uniqueDocumentName(baseName, sourceDocuments = documents) {
+      const existing = new Set(sourceDocuments.map((record) => getDocumentName(record).toLocaleLowerCase('id-ID')));
+      if (!existing.has(baseName.toLocaleLowerCase('id-ID'))) return baseName;
+      let suffix = 2;
+      let candidate = `${baseName} (${suffix})`;
+      while (existing.has(candidate.toLocaleLowerCase('id-ID'))) {
+        suffix += 1;
+        candidate = `${baseName} (${suffix})`;
+      }
+      return candidate;
+    }
+
+    function duplicateDocument(documentId) {
+      flushPendingSave();
+      const source = documents.find((item) => item.id === documentId);
+      if (!source) return;
+      const copy = createDocumentRecord(
+        uniqueDocumentName(`${getDocumentName(source)} (salinan)`),
+        source.state
+      );
+      documents.unshift(copy);
+      activateDocument(copy);
+      const saved = persistWorkspaceNow();
+      renderDocumentList();
+      closeDocumentManager();
+      if (saved) showToast('Duplikat dokumen dibuat');
+    }
+
+    function renameDocument(documentId) {
+      const record = documents.find((item) => item.id === documentId);
+      if (!record) return;
+      selectedRenameDocumentId = record.id;
+      document.getElementById('rename-document-input').value = getDocumentName(record);
+      document.getElementById('rename-document-error').textContent = '';
+      const dialog = document.getElementById('rename-dialog');
+      if (typeof dialog.showModal !== 'function') {
+        showToast('Penggantian nama tidak didukung oleh browser ini.', 'error');
+        return;
+      }
+      dialog.showModal();
+      document.getElementById('rename-document-input').focus();
+    }
+
+    function saveDocumentRename() {
+      const record = documents.find((item) => item.id === selectedRenameDocumentId);
+      if (!record) return;
+      const name = document.getElementById('rename-document-input').value.trim();
+      if (!name) {
+        document.getElementById('rename-document-error').textContent = 'Nama dokumen tidak boleh kosong.';
+        return;
+      }
+      if (name.length > 120) {
+        document.getElementById('rename-document-error').textContent = 'Nama dokumen maksimal 120 karakter.';
+        return;
+      }
+      record.name = name;
+      const saved = persistWorkspaceNow();
+      updateWorkspaceHeader();
+      renderDocumentList();
+      document.getElementById('rename-dialog').close();
+      if (saved) showToast('Nama dokumen diperbarui');
+    }
+
+    function closeRenameDialog() {
+      const dialog = document.getElementById('rename-dialog');
+      if (dialog.open) dialog.close();
+    }
+
+    function archiveDocument(documentId) {
+      flushPendingSave();
+      const record = documents.find((item) => item.id === documentId);
+      if (!record || record.archivedAt) return;
+      record.archivedAt = new Date().toISOString();
+      if (record.id === activeDocumentId) {
+        const next = documents.find((item) => !item.archivedAt);
+        if (next) {
+          activateDocument(next);
+        } else {
+          const replacement = createBlankDocumentRecord();
+          documents.unshift(replacement);
+          activateDocument(replacement);
+        }
+      }
+      const saved = persistWorkspaceNow();
+      renderDocumentList();
+      if (saved) showToast('Dokumen dipindahkan ke arsip');
+    }
+
+    function restoreDocument(documentId) {
+      const record = documents.find((item) => item.id === documentId);
+      if (!record || !record.archivedAt) return;
+      record.archivedAt = null;
+      const saved = persistWorkspaceNow();
+      renderDocumentList();
+      if (saved) showToast('Dokumen dipulihkan dari arsip');
+    }
+
+    function createVersionSnapshot(record, label) {
+      record.updatedAt = new Date().toISOString();
+      record.versions.push({
+        id: createDocumentId(),
+        label,
+        createdAt: new Date().toISOString(),
+        state: cloneJson(record.state)
+      });
+      record.versions = record.versions.slice(-DOCUMENT_VERSION_LIMIT);
+    }
+
+    function openDocumentVersions(documentId) {
+      const record = documents.find((item) => item.id === documentId);
+      if (!record) return;
+      if (record.id === activeDocumentId) flushPendingSave();
+      selectedVersionDocumentId = record.id;
+      renderVersionList();
+      const dialog = document.getElementById('version-dialog');
+      if (typeof dialog.showModal !== 'function') {
+        showToast('Riwayat versi tidak didukung oleh browser ini.', 'error');
+        return;
+      }
+      dialog.showModal();
+    }
+
+    function renderVersionList() {
+      const list = document.getElementById('version-list');
+      const heading = document.getElementById('version-document-name');
+      if (!list || !heading) return;
+      selectedRestoreVersionId = null;
+      document.getElementById('version-restore-confirm').classList.add('hidden');
+      const record = documents.find((item) => item.id === selectedVersionDocumentId);
+      if (!record) {
+        list.innerHTML = '<p class="text-xs text-stone-500">Dokumen tidak ditemukan.</p>';
+        return;
+      }
+      heading.textContent = getDocumentName(record);
+      if (!record.versions.length) {
+        list.innerHTML = '<p class="rounded-xl border border-dashed border-stone-300 px-4 py-6 text-center text-xs text-stone-500">Belum ada versi tersimpan.</p>';
+        return;
+      }
+      list.innerHTML = [...record.versions].reverse().map((version) => `
+        <div class="workspace-document-row flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="truncate text-xs font-semibold text-stone-800">${escapeHtml(version.label)}</p>
+            <p class="mt-1 text-[11px] text-stone-500">${escapeHtml(formatDocumentDate(version.createdAt))}</p>
+          </div>
+          <button type="button" data-version-id="${escapeHtml(version.id)}" class="shrink-0">Pulihkan</button>
+        </div>
+      `).join('');
+    }
+
+    function saveDocumentVersion() {
+      const record = documents.find((item) => item.id === selectedVersionDocumentId);
+      if (!record) return;
+      if (record.id === activeDocumentId) {
+        flushPendingSave();
+        record.state = cloneJson(state);
+      }
+      const label = `Versi ${formatDocumentDate(new Date().toISOString())}`;
+      createVersionSnapshot(record, label);
+      if (persistWorkspaceNow()) showToast('Versi dokumen disimpan');
+      renderVersionList();
+      renderDocumentList();
+    }
+
+    function restoreDocumentVersion(versionId) {
+      const record = documents.find((item) => item.id === selectedVersionDocumentId);
+      const version = record?.versions.find((item) => item.id === versionId);
+      if (!record || !version) return;
+      selectedRestoreVersionId = versionId;
+      document.getElementById('version-restore-confirm-label').textContent =
+        `Pulihkan "${getDocumentName(record)}" ke ${version.label}? Versi saat ini akan disimpan terlebih dahulu.`;
+      document.getElementById('version-restore-confirm').classList.remove('hidden');
+      document.querySelector('#version-restore-confirm button:last-child').focus();
+    }
+
+    function cancelRestoreDocumentVersion() {
+      selectedRestoreVersionId = null;
+      document.getElementById('version-restore-confirm').classList.add('hidden');
+    }
+
+    function confirmRestoreDocumentVersion() {
+      const record = documents.find((item) => item.id === selectedVersionDocumentId);
+      const version = record?.versions.find((item) => item.id === selectedRestoreVersionId);
+      if (!record || !version) return;
+      if (record.id === activeDocumentId) {
+        flushPendingSave();
+        record.state = cloneJson(state);
+      }
+      const restoredState = cloneJson(version.state);
+      createVersionSnapshot(record, `Sebelum pemulihan ${formatDocumentDate(new Date().toISOString())}`);
+      record.state = restoredState;
+      record.updatedAt = new Date().toISOString();
+      if (record.id === activeDocumentId) {
+        state = normalizeAppState(restoredState);
+        initializeContentHistory();
+        syncControlsFromState();
+        renderDocument();
+        updateWorkspaceHeader();
+      }
+      const saved = persistWorkspaceNow();
+      renderVersionList();
+      renderDocumentList();
+      if (saved) showToast('Versi dokumen berhasil dipulihkan');
+    }
+
+    function closeVersionDialog() {
+      const dialog = document.getElementById('version-dialog');
+      if (dialog.open) dialog.close();
+    }
+
+    function downloadWorkspaceBackup() {
+      flushPendingSave();
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch (err) {
-        // Abaikan jika kuota penuh atau mode privat
+        syncActiveDocumentState();
+        const backup = {
+          format: WORKSPACE_BACKUP_FORMAT,
+          version: WORKSPACE_BACKUP_VERSION,
+          exportedAt: new Date().toISOString(),
+          activeDocumentId,
+          documents: cloneJson(documents)
+        };
+        const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `kertas-aksara-cadangan-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Cadangan dokumen berhasil diunduh');
+      } catch (error) {
+        console.error('Gagal membuat cadangan dokumen:', error);
+        showToast(`Cadangan gagal dibuat: ${error.message}`, 'error');
+      }
+    }
+
+    async function importWorkspaceBackup(file) {
+      if (!file) return;
+      const status = document.getElementById('backup-status');
+      status.textContent = `Memeriksa ${file.name}...`;
+      try {
+        const backup = JSON.parse(await file.text());
+        if (
+          backup.format !== WORKSPACE_BACKUP_FORMAT ||
+          backup.version !== WORKSPACE_BACKUP_VERSION ||
+          !Array.isArray(backup.documents) ||
+          backup.documents.length === 0
+        ) {
+          throw new Error('Berkas bukan cadangan Kertas & Aksara yang didukung.');
+        }
+
+        const imported = [];
+        for (const rawRecord of backup.documents) {
+          const record = normalizeDocumentRecord(rawRecord);
+          imported.push(createDocumentRecord(
+            uniqueDocumentName(`${getDocumentName(record)} (Impor)`, [...documents, ...imported]),
+            record.state,
+            { archivedAt: record.archivedAt, versions: record.versions }
+          ));
+        }
+        const previousDocuments = documents;
+        const wasStorageBlocked = storageBlocked;
+        documents = [...imported, ...documents];
+        storageBlocked = false;
+        if (!persistWorkspaceNow()) {
+          documents = previousDocuments;
+          storageBlocked = wasStorageBlocked;
+          renderDocumentList();
+          throw new Error('Cadangan diperiksa, tetapi tidak dapat disimpan ke penyimpanan browser.');
+        }
+        status.textContent = `${imported.length} dokumen cadangan ditambahkan`;
+        renderDocumentList();
+        showToast(`${imported.length} dokumen cadangan ditambahkan tanpa menimpa dokumen yang ada`);
+      } catch (error) {
+        console.error('Gagal mengimpor cadangan dokumen:', error);
+        status.textContent = `Gagal mengimpor: ${error.message}`;
+        showToast(status.textContent, 'error');
+      } finally {
+        document.getElementById('workspace-backup-file').value = '';
       }
     }
 
@@ -626,8 +1305,73 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     /**
      * 7. HANDLER PERUBAHAN STATE & PRESET
      */
-    function updateState(key, value, preserveCurrentSlide = false) {
+    function initializeContentHistory() {
+      contentHistory = [{ content: state.content, kind: 'initial', timestamp: 0 }];
+      contentHistoryIndex = 0;
+      updateContentHistoryButtons();
+    }
+
+    function updateContentHistoryButtons() {
+      const undoButton = document.getElementById('undo-content-button');
+      const redoButton = document.getElementById('redo-content-button');
+      if (undoButton) undoButton.disabled = contentHistoryIndex <= 0;
+      if (redoButton) redoButton.disabled = contentHistoryIndex >= contentHistory.length - 1;
+    }
+
+    function recordContentHistory(content, kind = 'typing') {
+      if (contentHistoryIndex < 0) initializeContentHistory();
+      if (contentHistory[contentHistoryIndex]?.content === content) return;
+
+      const hasRedoEntries = contentHistoryIndex < contentHistory.length - 1;
+      if (hasRedoEntries) contentHistory.splice(contentHistoryIndex + 1);
+      const timestamp = Date.now();
+      const currentEntry = contentHistory[contentHistoryIndex];
+      if (
+        !hasRedoEntries &&
+        kind === 'typing' &&
+        currentEntry?.kind === 'typing' &&
+        timestamp - currentEntry.timestamp <= TYPING_HISTORY_WINDOW_MS
+      ) {
+        contentHistory[contentHistoryIndex] = { content, kind, timestamp };
+      } else {
+        contentHistory.push({ content, kind, timestamp });
+        contentHistoryIndex = contentHistory.length - 1;
+      }
+      while (
+        contentHistory.length > 1 &&
+        (
+          contentHistory.length > CONTENT_HISTORY_LIMIT ||
+          contentHistory.reduce((total, entry) => total + entry.content.length, 0) > CONTENT_HISTORY_MAX_CHARS
+        )
+      ) {
+        contentHistory.shift();
+        contentHistoryIndex -= 1;
+      }
+      updateContentHistoryButtons();
+    }
+
+    function restoreContentHistory(index) {
+      if (index < 0 || index >= contentHistory.length) return;
+      contentHistoryIndex = index;
+      updateState('content', contentHistory[index].content, false, 'history');
+      updateContentHistoryButtons();
+    }
+
+    function undoContentChange() {
+      if (contentHistoryIndex <= 0) return;
+      restoreContentHistory(contentHistoryIndex - 1);
+    }
+
+    function redoContentChange() {
+      if (contentHistoryIndex >= contentHistory.length - 1) return;
+      restoreContentHistory(contentHistoryIndex + 1);
+    }
+
+    function updateState(key, value, preserveCurrentSlide = false, historyKind = 'typing') {
       effectiveMaxWordsPerPage = null;
+      if (key === 'content' && historyKind !== 'history') {
+        recordContentHistory(value, historyKind);
+      }
       if (key === 'maxWordsPerPage') {
         value = Math.min(2000, Math.max(50, parseInt(value, 10) || 300));
       }
@@ -682,7 +1426,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
 
         if (!content.trim()) throw new Error('File tidak berisi teks yang bisa diimpor.');
         document.getElementById('markdown-editor').value = content;
-        updateState('content', content);
+        updateState('content', content, false, 'replace');
         status.textContent = `${file.name} berhasil diimpor`;
         showToast(`Teks dari "${file.name}" berhasil dimuat`);
       } catch (error) {
@@ -723,6 +1467,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const preset = PRESETS[presetKey];
       if (!preset) return;
 
+      recordContentHistory(preset.content, 'replace');
       state.theme = preset.theme;
       state.publication = preset.publication;
       state.headline = preset.headline;
@@ -745,7 +1490,6 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     }
 
     function resetToDefault() {
-      localStorage.removeItem(STORAGE_KEY);
       document.getElementById('preset-select').value = 'newspaper';
       state.pageRatio = 'a4';
       state.paperStyle = 'classic';
@@ -909,25 +1653,39 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
 
     function balanceBlocks(blocks, slotCount) {
       const groups = Array.from({ length: slotCount }, () => []);
-      const slotCountToFill = Math.min(blocks.length, slotCount);
-      const weights = blocks.map((html) => {
+      const units = [];
+      for (let index = 0; index < blocks.length; index += 1) {
+        const unit = [blocks[index]];
+        let element = document.createElement('div');
+        element.innerHTML = blocks[index];
+        while (/^H[1-6]$/.test(element.firstElementChild?.tagName || '') && index + 1 < blocks.length) {
+          unit.push(blocks[index + 1]);
+          index += 1;
+          element = document.createElement('div');
+          element.innerHTML = blocks[index];
+        }
+        units.push(unit);
+      }
+
+      const slotCountToFill = Math.min(units.length, slotCount);
+      const weights = units.map((unit) => unit.reduce((total, html) => {
         const element = document.createElement('div');
         element.innerHTML = html;
-        return Math.max(1, element.textContent.trim().split(/\s+/).filter(Boolean).length);
-      });
+        return total + Math.max(1, element.textContent.trim().split(/\s+/).filter(Boolean).length);
+      }, 0));
 
-      let blockIndex = 0;
+      let unitIndex = 0;
       let remainingWeight = weights.reduce((sum, weight) => sum + weight, 0);
       for (let slot = 0; slot < slotCountToFill; slot += 1) {
         const slotsLeft = slotCountToFill - slot;
         const targetWeight = remainingWeight / slotsLeft;
         let currentWeight = 0;
-        const lastIndexForSlot = blocks.length - (slotsLeft - 1);
-        while (blockIndex < lastIndexForSlot && (groups[slot].length === 0 || currentWeight < targetWeight)) {
-          groups[slot].push(blocks[blockIndex]);
-          currentWeight += weights[blockIndex];
-          remainingWeight -= weights[blockIndex];
-          blockIndex += 1;
+        const lastIndexForSlot = units.length - (slotsLeft - 1);
+        while (unitIndex < lastIndexForSlot && (groups[slot].length === 0 || currentWeight < targetWeight)) {
+          groups[slot].push(...units[unitIndex]);
+          currentWeight += weights[unitIndex];
+          remainingWeight -= weights[unitIndex];
+          unitIndex += 1;
         }
       }
       return groups;
@@ -966,10 +1724,12 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         }
         wordCount += blockWordCount;
         const sourceRange = sourceRanges?.[blockIndex] || null;
+        node.dataset.sourceBlockIndex = String(blockIndex);
         if (sourceRange) {
-          node.dataset.sourceBlockIndex = String(blockIndex);
           node.dataset.sourceEditable = 'true';
           node.title = 'Klik untuk mengedit teks';
+        } else {
+          node.dataset.sourceEditable = 'false';
         }
         return { node, runs, wordCount: blockWordCount, sourceRange };
       });
@@ -1030,6 +1790,87 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       return wrapper.outerHTML;
     }
 
+    function countWordsInNode(node) {
+      return node.textContent.trim().split(/\s+/).filter(Boolean).length;
+    }
+
+    function markFragmentAsNonEditable(fragment) {
+      fragment.dataset.sourceEditable = 'false';
+      fragment.removeAttribute('title');
+      return fragment;
+    }
+
+    function sliceTableBlock(block, startWord, endWord) {
+      const table = block.node;
+      const header = table.tHead;
+      const headerRows = header ? [...header.rows] : [];
+      const bodyRows = [...table.tBodies].flatMap((body) => [...body.rows]);
+      const headerWordCount = headerRows.reduce((total, row) => total + countWordsInNode(row), 0);
+      let rowOffset = headerWordCount;
+      const selectedRows = [];
+
+      for (const row of bodyRows) {
+        const rowStart = rowOffset;
+        rowOffset += countWordsInNode(row);
+        if (rowStart >= startWord && rowStart < endWord) {
+          selectedRows.push(row);
+        }
+      }
+      const includesHeader = headerRows.length > 0 && startWord < headerWordCount && endWord > 0;
+      const includesFooter = Boolean(table.tFoot && endWord >= block.wordCount);
+      if (selectedRows.length === 0 && !includesHeader && !includesFooter) return '';
+
+      const fragment = markFragmentAsNonEditable(table.cloneNode(false));
+      for (const child of [...table.children]) {
+        if (child.tagName === 'CAPTION' || child.tagName === 'COLGROUP') {
+          fragment.appendChild(child.cloneNode(true));
+        }
+      }
+      if (headerRows.length > 0) {
+        const fragmentHeader = header.cloneNode(false);
+        headerRows.forEach((row) => fragmentHeader.appendChild(row.cloneNode(true)));
+        fragment.appendChild(fragmentHeader);
+      }
+
+      const fragmentBody = table.tBodies[0]?.cloneNode(false) || document.createElement('tbody');
+      selectedRows.forEach((row) => fragmentBody.appendChild(row.cloneNode(true)));
+      fragment.appendChild(fragmentBody);
+
+      if (endWord >= block.wordCount && table.tFoot) {
+        fragment.appendChild(table.tFoot.cloneNode(true));
+      }
+      return fragment.outerHTML;
+    }
+
+    function sliceListBlock(block, startWord, endWord) {
+      const items = [...block.node.children].filter((child) => child.tagName === 'LI');
+      const selectedItems = [];
+      let itemOffset = 0;
+      let firstSelectedIndex = -1;
+
+      items.forEach((item, index) => {
+        const itemStart = itemOffset;
+        itemOffset += countWordsInNode(item);
+        if (itemStart >= startWord && itemStart < endWord) {
+          selectedItems.push(item);
+          if (firstSelectedIndex < 0) firstSelectedIndex = index;
+        }
+      });
+      if (selectedItems.length === 0) return '';
+
+      const fragment = markFragmentAsNonEditable(block.node.cloneNode(false));
+      if (fragment.tagName === 'OL') {
+        const start = Number(block.node.getAttribute('start')) || 1;
+        fragment.setAttribute('start', String(start + firstSelectedIndex));
+      }
+      selectedItems.forEach((item) => fragment.appendChild(item.cloneNode(true)));
+      return fragment.outerHTML;
+    }
+
+    function isHeadingBlock(block) {
+      return /^H[1-6]$/.test(block.node.tagName);
+    }
+
     function splitMarkdownIntoSlots(content, pageCount, slotsPerPage, pageIndex) {
       const maxWords = Math.max(
         20,
@@ -1045,7 +1886,8 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const pageBlocks = [];
       let wordOffset = 0;
 
-      for (const block of content.blocks) {
+      for (let blockIndex = 0; blockIndex < content.blocks.length; blockIndex += 1) {
+        const block = content.blocks[blockIndex];
         const blockEnd = wordOffset + block.wordCount;
         if (block.wordCount === 0) {
           if (
@@ -1059,14 +1901,40 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
             pageBlocks.push(block.node.outerHTML);
           }
         } else {
-          const localStart = Math.max(0, pageStart - wordOffset);
-          const localEnd = Math.min(block.wordCount, pageEnd - wordOffset);
-          if (localStart < localEnd) {
-            pageBlocks.push(
-              localStart === 0 && localEnd === block.wordCount
-                ? block.node.outerHTML
-                : sliceMarkdownBlock(block, localStart, localEnd)
-            );
+          let nextContentOffset = content.wordCount;
+          for (let nextIndex = blockIndex + 1; nextIndex < content.blocks.length; nextIndex += 1) {
+            if (content.blocks[nextIndex].wordCount > 0) {
+              nextContentOffset = blockEnd;
+              break;
+            }
+          }
+          const headingMovesToNextPage = isHeadingBlock(block) &&
+            wordOffset >= pageStart &&
+            wordOffset < pageEnd &&
+            nextContentOffset >= pageEnd &&
+            nextContentOffset < content.wordCount &&
+            pageIndex < pageCount - 1;
+          const headingContinuesOnThisPage = isHeadingBlock(block) &&
+            blockEnd <= pageStart &&
+            nextContentOffset >= pageStart &&
+            nextContentOffset < pageEnd;
+
+          if (headingContinuesOnThisPage) {
+            pageBlocks.push(block.node.outerHTML);
+          } else if (!headingMovesToNextPage) {
+            const localStart = Math.max(0, pageStart - wordOffset);
+            const localEnd = Math.min(block.wordCount, pageEnd - wordOffset);
+            if (localStart < localEnd) {
+              if (localStart === 0 && localEnd === block.wordCount) {
+                pageBlocks.push(block.node.outerHTML);
+              } else if (block.node.tagName === 'TABLE') {
+                pageBlocks.push(sliceTableBlock(block, localStart, localEnd));
+              } else if (block.node.tagName === 'UL' || block.node.tagName === 'OL') {
+                pageBlocks.push(sliceListBlock(block, localStart, localEnd));
+              } else {
+                pageBlocks.push(sliceMarkdownBlock(block, localStart, localEnd));
+              }
+            }
           }
         }
         wordOffset = blockEnd;
@@ -1093,8 +1961,43 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
           const href = node.getAttribute('href') || '';
           return href ? `[${content}](${href})` : content;
         }
+        case 'IMG': {
+          const source = node.getAttribute('src') || '';
+          const alt = node.getAttribute('alt') || '';
+          return source ? `![${alt}](${source})` : alt;
+        }
         default: return content;
       }
+    }
+
+    function serializeListMarkdown(list, depth = 0) {
+      const ordered = list.tagName === 'OL';
+      const startAttribute = list.getAttribute('start');
+      const rawStart = Number(startAttribute);
+      const start = startAttribute !== null && Number.isFinite(rawStart) ? rawStart : 1;
+      const indent = '  '.repeat(depth);
+
+      return [...list.children]
+        .filter((child) => child.tagName === 'LI')
+        .map((item, index) => {
+          const nestedLists = [...item.children].filter((child) => ['UL', 'OL'].includes(child.tagName));
+          const itemText = [...item.childNodes]
+            .filter((child) => !(child.nodeType === Node.ELEMENT_NODE && ['UL', 'OL'].includes(child.tagName)))
+            .map(serializeInlineMarkdown)
+            .join('')
+            .trim();
+          const marker = ordered ? `${start + index}.` : '-';
+          const lines = itemText
+            ? itemText.split('\n').map((line, lineIndex) =>
+              `${indent}${lineIndex === 0 ? `${marker} ` : '  '}${line}`
+            )
+            : [`${indent}${marker}`];
+          nestedLists.forEach((nested) => {
+            lines.push(serializeListMarkdown(nested, depth + 1));
+          });
+          return lines.join('\n');
+        })
+        .join('\n');
     }
 
     function serializeMarkdownBlock(block) {
@@ -1118,18 +2021,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
             return inline.split('\n').map((line) => `> ${line}`).join('\n');
           case 'UL':
           case 'OL': {
-            const ordered = node.tagName === 'OL';
-            return [...node.children]
-              .filter((child) => child.tagName === 'LI')
-              .map((item, index) => {
-                const itemText = [...item.childNodes]
-                  .filter((child) => !(child.nodeType === Node.ELEMENT_NODE && ['UL', 'OL'].includes(child.tagName)))
-                  .map(serializeInlineMarkdown)
-                  .join('')
-                  .trim();
-                return `${ordered ? `${index + 1}.` : '-'} ${itemText}`;
-              })
-              .join('\n');
+            return serializeListMarkdown(node);
           }
           case 'TABLE': {
             const rows = [...node.querySelectorAll('tr')].map((row) =>
@@ -1138,7 +2030,15 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
               )
             );
             if (rows.length === 0) return '';
-            const lines = [rows[0], rows[0].map(() => '---'), ...rows.slice(1)];
+            const headerCells = [...node.querySelectorAll('thead tr:first-child th, thead tr:first-child td')];
+            const alignmentMarker = headerCells.map((cell) => {
+              const alignment = cell.getAttribute('align') || cell.style.textAlign;
+              if (alignment === 'center') return ':---:';
+              if (alignment === 'right') return '---:';
+              if (alignment === 'left') return ':---';
+              return '---';
+            });
+            const lines = [rows[0], alignmentMarker.length ? alignmentMarker : rows[0].map(() => '---'), ...rows.slice(1)];
             return lines.map((row) => `| ${row.join(' | ')} |`).join('\n');
           }
           case 'PRE': {
@@ -1172,44 +2072,257 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         : suffix;
       const updatedMarkdown = separatedPrefix + replacement + separatedSuffix;
       if (updatedMarkdown !== state.content) {
-        updateState('content', updatedMarkdown, true);
+        updateState('content', updatedMarkdown, true, 'canvas');
       }
+    }
+
+    function findRenderedSourceBlock(blockIndex) {
+      return [...document.querySelectorAll('#document-canvas .doc-body [data-source-block-index]')]
+        .find((block) => Number(block.dataset.sourceBlockIndex) === blockIndex);
+    }
+
+    function updateCanvasEditMenuPosition() {
+      if (!activeCanvasEdit) return;
+      const menu = document.getElementById('canvas-edit-menu');
+      if (!menu || menu.classList.contains('hidden')) return;
+
+      const rect = activeCanvasEdit.block.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menuRect.width - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(rect.top - menuRect.height - 8, window.innerHeight - menuRect.height - 8))}px`;
+    }
+
+    function updateTableEditButtons() {
+      if (!activeCanvasEdit || activeCanvasEdit.block.tagName !== 'TABLE') return;
+      const table = activeCanvasEdit.block;
+      const cell = activeCanvasEdit.cell;
+      const row = cell?.closest('tr');
+      const dataRow = row?.parentElement?.tagName === 'TBODY';
+      const removeRow = document.querySelector('[data-table-action="remove-row"]');
+      const removeColumn = document.querySelector('[data-table-action="remove-column"]');
+      if (removeRow) removeRow.disabled = !dataRow;
+      if (removeColumn) removeColumn.disabled = (table.rows[0]?.cells.length || 0) <= 1;
+    }
+
+    function showCanvasEditMenu(block) {
+      const menu = document.getElementById('canvas-edit-menu');
+      const tableActions = document.getElementById('table-edit-actions');
+      const isTable = block.tagName === 'TABLE';
+      document.getElementById('canvas-edit-label').textContent = isTable
+        ? 'Mengedit tabel'
+        : 'Mengedit blok';
+      tableActions.classList.toggle('hidden', !isTable);
+      menu.classList.remove('hidden');
+      updateTableEditButtons();
+      requestAnimationFrame(updateCanvasEditMenuPosition);
+    }
+
+    function beginCanvasEdit(block, cell = null) {
+      if (!block || !block.isConnected || block.isContentEditable) return;
+      activeCanvasEdit = {
+        block,
+        cell
+      };
+      block.dataset.editDirty = 'false';
+      block.contentEditable = 'true';
+      block.classList.add('is-inline-editing');
+      showCanvasEditMenu(block);
+      block.focus();
+    }
+
+    function hideCanvasEditMenu() {
+      const menu = document.getElementById('canvas-edit-menu');
+      menu.classList.add('hidden');
+      menu.style.left = '';
+      menu.style.top = '';
+      document.getElementById('table-edit-actions').classList.add('hidden');
+    }
+
+    function finishCanvasEdit(shouldCommit) {
+      if (!activeCanvasEdit) return;
+      const { block } = activeCanvasEdit;
+      activeCanvasEdit = null;
+      block.contentEditable = 'false';
+      block.classList.remove('is-inline-editing');
+      hideCanvasEditMenu();
+      if (shouldCommit) {
+        commitCanvasBlockEdit(block);
+      } else {
+        renderDocument();
+      }
+    }
+
+    function saveCanvasEdit() {
+      finishCanvasEdit(true);
+    }
+
+    function cancelCanvasEdit() {
+      finishCanvasEdit(false);
+    }
+
+    function markCanvasEditDirty() {
+      if (!activeCanvasEdit) return;
+      activeCanvasEdit.block.dataset.editDirty = 'true';
+      updateTableEditButtons();
+    }
+
+    function applyTableEdit(action) {
+      if (!activeCanvasEdit || activeCanvasEdit.block.tagName !== 'TABLE') return;
+      const table = activeCanvasEdit.block;
+      const cell = activeCanvasEdit.cell;
+      const row = cell?.closest('tr');
+
+      if (action === 'add-row') {
+        const body = table.tBodies[0] || table.appendChild(document.createElement('tbody'));
+        const newRow = body.insertRow(
+          row?.parentElement === body ? row.sectionRowIndex + 1 : -1
+        );
+        const columnCount = table.rows[0]?.cells.length || 1;
+        for (let index = 0; index < columnCount; index += 1) newRow.insertCell();
+        activeCanvasEdit.cell = newRow.cells[0];
+      } else if (action === 'remove-row' && row?.parentElement?.tagName === 'TBODY') {
+        const body = row.parentElement;
+        const cellIndex = cell.cellIndex;
+        const nextRow = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        activeCanvasEdit.cell = nextRow?.cells[Math.min(cellIndex, nextRow.cells.length - 1)] || null;
+      } else if (action === 'add-column') {
+        const insertIndex = cell ? cell.cellIndex + 1 : (table.rows[0]?.cells.length || 0);
+        for (const tableRow of table.rows) {
+          const newCell = document.createElement(tableRow.parentElement.tagName === 'THEAD' ? 'th' : 'td');
+          tableRow.insertBefore(newCell, tableRow.cells[insertIndex] || null);
+        }
+        activeCanvasEdit.cell = table.rows[0]?.cells[insertIndex] || null;
+      } else if (action === 'remove-column' && (table.rows[0]?.cells.length || 0) > 1) {
+        const removeIndex = cell ? cell.cellIndex : table.rows[0].cells.length - 1;
+        for (const tableRow of table.rows) tableRow.cells[removeIndex]?.remove();
+        activeCanvasEdit.cell = table.rows[0]?.cells[Math.min(removeIndex, table.rows[0].cells.length - 1)] || null;
+      }
+
+      markCanvasEditDirty();
+      updateCanvasEditMenuPosition();
+    }
+
+    function openMarkdownSource(blockIndex) {
+      const sourceBlock = markdownContentCache.blocks[blockIndex];
+      const sourceRange = sourceBlock?.sourceRange;
+      switchMobileTab('editor');
+      requestAnimationFrame(() => {
+        const editor = document.getElementById('markdown-editor');
+        editor.focus();
+        if (sourceRange) editor.setSelectionRange(sourceRange.start, sourceRange.end);
+      });
+      showToast(sourceRange
+        ? 'Bagian ini terpotong antarhalaman; edit dari naskah Markdown.'
+        : 'Blok tidak dapat dipetakan otomatis; cari dan edit dari naskah Markdown.');
     }
 
     function setupTextMovement() {
       const canvas = document.getElementById('document-canvas');
       const menu = document.getElementById('text-move-menu');
-      if (!canvas || !menu) return;
+      const editMenu = document.getElementById('canvas-edit-menu');
+      if (!canvas || !menu || !editMenu) return;
 
       menu.addEventListener('mousedown', (event) => event.stopPropagation());
+      editMenu.addEventListener('mousedown', (event) => event.preventDefault());
+      editMenu.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (button.dataset.editAction === 'save') saveCanvasEdit();
+        else if (button.dataset.editAction === 'cancel') cancelCanvasEdit();
+        else if (button.dataset.tableAction) applyTableEdit(button.dataset.tableAction);
+      });
+      document.addEventListener('keydown', (event) => {
+        if (
+          event.target.id !== 'markdown-editor' ||
+          !(event.ctrlKey || event.metaKey) ||
+          event.altKey
+        ) return;
+
+        const key = event.key.toLowerCase();
+        if (key === 'z') {
+          event.preventDefault();
+          if (event.shiftKey) redoContentChange();
+          else undoContentChange();
+        } else if (key === 'y') {
+          event.preventDefault();
+          redoContentChange();
+        }
+      });
+      const viewport = document.getElementById('preview-viewport');
+      viewport?.addEventListener('scroll', updateCanvasEditMenuPosition);
+      window.addEventListener('resize', updateCanvasEditMenuPosition);
+
+      canvas.addEventListener('pointerdown', (event) => {
+        const targetBlock = event.target.closest('.doc-body [data-source-block-index]');
+        if (
+          !targetBlock ||
+          !activeCanvasEdit ||
+          Number(targetBlock.dataset.sourceBlockIndex) === Number(activeCanvasEdit.block.dataset.sourceBlockIndex)
+        ) return;
+
+        const targetIndex = Number(targetBlock.dataset.sourceBlockIndex);
+        const targetCell = event.target.closest('td, th');
+        const rowIndex = targetCell?.closest('tr')?.rowIndex ?? -1;
+        const cellIndex = targetCell?.cellIndex ?? -1;
+        event.preventDefault();
+        saveCanvasEdit();
+        requestAnimationFrame(() => {
+          const refreshedBlock = findRenderedSourceBlock(targetIndex);
+          if (!refreshedBlock || refreshedBlock.dataset.sourceEditable !== 'true') {
+            openMarkdownSource(targetIndex);
+            return;
+          }
+          const refreshedCell = rowIndex >= 0
+            ? refreshedBlock.rows?.[rowIndex]?.cells[cellIndex] || null
+            : null;
+          beginCanvasEdit(refreshedBlock, refreshedCell);
+        });
+      });
+
       canvas.addEventListener('click', (event) => {
-        const block = event.target.closest('.doc-body [data-source-editable="true"]');
-        if (!block || block.isContentEditable || event.target.closest('.grid-drag-handle')) return;
-        block.contentEditable = 'true';
-        block.classList.add('is-inline-editing');
-        block.focus();
+        if (event.target.closest('.grid-drag-handle')) return;
+        const block = event.target.closest('.doc-body [data-source-block-index]');
+        if (!block) return;
+        if (block.dataset.sourceEditable !== 'true') {
+          openMarkdownSource(Number(block.dataset.sourceBlockIndex));
+          return;
+        }
+        if (activeCanvasEdit?.block === block) {
+          activeCanvasEdit.cell = event.target.closest('td, th') || activeCanvasEdit.cell;
+          updateTableEditButtons();
+          return;
+        }
+        beginCanvasEdit(block, event.target.closest('td, th'));
       });
       canvas.addEventListener('input', (event) => {
-        if (event.target.matches('.doc-body[contenteditable="true"], .doc-body [contenteditable="true"]')) {
-          event.target.dataset.editDirty = 'true';
+        const block = event.target.closest('.doc-body [contenteditable="true"]');
+        if (block && block === activeCanvasEdit?.block) {
+          markCanvasEditDirty();
         }
       });
       canvas.addEventListener('focusout', (event) => {
         const block = event.target.closest('.doc-body [contenteditable="true"]');
         if (!block) return;
-        block.contentEditable = 'false';
-        block.classList.remove('is-inline-editing');
-        commitCanvasBlockEdit(block);
+        if (editMenu.contains(event.relatedTarget)) return;
+        saveCanvasEdit();
       });
       canvas.addEventListener('keydown', (event) => {
         const block = event.target.closest('.doc-body [contenteditable="true"]');
-        if (!block || event.key !== 'Escape') return;
-        event.preventDefault();
-        block.contentEditable = 'false';
-        block.classList.remove('is-inline-editing');
-        renderDocument();
+        if (!block) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          cancelCanvasEdit();
+        } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault();
+          saveCanvasEdit();
+        }
       });
       document.addEventListener('selectionchange', () => {
+        if (activeCanvasEdit) {
+          menu.classList.add('hidden');
+          return;
+        }
         const selection = window.getSelection();
         if (!selection || selection.isCollapsed || !selection.toString().trim()) {
           if (!menu.contains(document.activeElement)) menu.classList.add('hidden');
@@ -1776,10 +2889,10 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     }
 
     /**
-     * 12. EKSPOR KE PNG, JPG, DAN PDF (RESOLUSI TINGGI 2X)
+     * 12. EKSPOR KE PNG, JPG, DAN PDF
      */
     function openExportDialog(format) {
-      if (!['png', 'jpg', 'pdf'].includes(format)) {
+      if (!['png', 'jpg', 'pdf', 'print'].includes(format)) {
         showToast('Format ekspor tidak didukung.', 'error');
         return;
       }
@@ -1791,20 +2904,52 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       }
 
       const pageCount = getDocumentPageCount();
+      const isPrint = format === 'print';
+      const pdfTextLayerNote = document.getElementById('pdf-text-layer-note');
       pendingExportFormat = format;
-      document.getElementById('export-dialog-title').textContent = `Unduh ${format.toUpperCase()}`;
-      document.getElementById('export-dialog-description').textContent =
-        `Dokumen ini berisi ${pageCount} halaman. Pilih halaman yang ingin disertakan.`;
+      document.getElementById('export-dialog-title').textContent = isPrint ? 'Cetak / PDF teks' : `Unduh ${format.toUpperCase()}`;
+      document.getElementById('export-dialog-description').textContent = isPrint
+        ? `Semua ${pageCount} halaman akan disiapkan untuk dicetak.`
+        : `Dokumen ini berisi ${pageCount} halaman. Pilih halaman yang ingin disertakan.`;
       document.getElementById('export-all-count').textContent = `${pageCount} halaman`;
-      document.getElementById('export-page-selection').innerHTML = Array.from({ length: pageCount }, (_, index) => `
+      document.getElementById('export-page-selection').innerHTML = isPrint ? '' : Array.from({ length: pageCount }, (_, index) => `
         <label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-stone-700 hover:bg-white">
           <input type="checkbox" value="${index}" ${index === state.currentSlide ? 'checked' : ''} class="accent-stone-900" />
           <span>Halaman ${index + 1}</span>
         </label>
       `).join('');
       document.querySelector('input[name="export-range"][value="all"]').checked = true;
+      document.getElementById('export-quality-controls').classList.toggle('hidden', isPrint);
+      document.getElementById('export-range-controls').classList.toggle('hidden', isPrint);
+      pdfTextLayerNote.classList.toggle('hidden', format !== 'pdf');
+      document.getElementById('export-confirm-button').textContent = isPrint ? 'Lanjut cetak' : 'Unduh';
       toggleExportPageSelection();
       dialog.showModal();
+    }
+
+    function ensurePageNumberMargin() {
+      const margin = document.getElementById('export-margin');
+      if (
+        document.getElementById('export-page-numbers').checked &&
+        Number(margin.value) < PAGE_NUMBER_MIN_MARGIN_MM
+      ) {
+        margin.value = String(PAGE_NUMBER_MIN_MARGIN_MM);
+      }
+    }
+
+    function readOutputOptions() {
+      ensurePageNumberMargin();
+      const marginMm = Number(document.getElementById('export-margin').value);
+      const showPageNumbers = document.getElementById('export-page-numbers').checked;
+      if (!EXPORT_MARGINS_MM.has(marginMm)) {
+        showToast('Pilih margin keluaran yang valid.', 'error');
+        return null;
+      }
+      if (showPageNumbers && marginMm < PAGE_NUMBER_MIN_MARGIN_MM) {
+        showToast('Nomor halaman memerlukan margin minimal 10 mm.', 'error');
+        return null;
+      }
+      return { marginMm, showPageNumbers };
     }
 
     function toggleExportPageSelection() {
@@ -1824,18 +2969,33 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         return;
       }
 
+      const outputOptions = readOutputOptions();
+      if (!outputOptions) return;
+
+      if (format === 'print') {
+        closeExportDialog();
+        printAllPages(outputOptions);
+        return;
+      }
+
       const selectPages = document.querySelector('input[name="export-range"]:checked')?.value === 'selected';
       const pages = selectPages
         ? [...document.querySelectorAll('#export-page-selection input:checked')]
           .map((input) => Number(input.value))
-        : Array.from({ length: getDocumentPageCount() }, (_, index) => index);
-      if (pages.length === 0) {
+        : null;
+      if (selectPages && pages.length === 0) {
         showToast('Pilih minimal satu halaman untuk diunduh.', 'error');
         return;
       }
 
+      const exportScale = Number(document.getElementById('export-scale').value);
+      if (![1, 2, 3].includes(exportScale)) {
+        showToast('Pilih kualitas ekspor yang valid.', 'error');
+        return;
+      }
+
       closeExportDialog();
-      exportDocument(format, pages);
+      exportDocument(format, pages, exportScale, outputOptions);
     }
 
     function setExportLoading(visible, message = '') {
@@ -1862,7 +3022,190 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       return base || 'kertas-aksara-dokumen';
     }
 
-    async function exportDocument(format, requestedPages = null) {
+    function waitForDocumentRender() {
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+
+    async function stabilizeDocumentPagination() {
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
+      }
+
+      state.currentSlide = 0;
+      renderDocument();
+      await waitForDocumentRender();
+      let testedWordLimit = effectiveMaxWordsPerPage;
+      let pageIndex = 1;
+      while (pageIndex < getDocumentPageCount()) {
+        state.currentSlide = pageIndex;
+        renderDocument();
+        await waitForDocumentRender();
+        if (effectiveMaxWordsPerPage < testedWordLimit) {
+          testedWordLimit = effectiveMaxWordsPerPage;
+          pageIndex = 0;
+        } else {
+          pageIndex += 1;
+        }
+      }
+      return getDocumentPageCount();
+    }
+
+    function createOutputPage(clone, pageIndex, totalPages, outputOptions, pageWidthPx, pageHeightPx) {
+      const marginPx = outputOptions.marginMm * (96 / 25.4);
+      const innerWidthPx = pageWidthPx - marginPx * 2;
+      const innerHeightPx = pageHeightPx - marginPx * 2;
+      if (innerWidthPx <= 0 || innerHeightPx <= 0) {
+        throw new Error('Margin terlalu besar untuk ukuran halaman ini.');
+      }
+
+      const scale = Math.min(innerWidthPx / pageWidthPx, innerHeightPx / pageHeightPx);
+      const contentWidthPx = pageWidthPx * scale;
+      const contentHeightPx = pageHeightPx * scale;
+      const frame = document.createElement('div');
+      frame.className = 'output-page-frame';
+      frame.style.width = `${pageWidthPx}px`;
+      frame.style.height = `${pageHeightPx}px`;
+      frame.style.backgroundColor = '#ffffff';
+
+      clone.classList.add('output-page-content');
+      clone.style.position = 'absolute';
+      clone.style.left = `${(pageWidthPx - contentWidthPx) / 2}px`;
+      clone.style.top = `${(pageHeightPx - contentHeightPx) / 2}px`;
+      clone.style.width = `${pageWidthPx}px`;
+      clone.style.height = `${pageHeightPx}px`;
+      clone.style.margin = '0';
+      clone.style.transform = `scale(${scale})`;
+      clone.style.transformOrigin = 'top left';
+      frame.appendChild(clone);
+
+      if (outputOptions.showPageNumbers) {
+        const pageNumber = document.createElement('div');
+        pageNumber.className = 'output-page-number';
+        pageNumber.textContent = `Halaman ${pageIndex + 1} dari ${totalPages}`;
+        pageNumber.style.bottom = `${Math.max(4, marginPx * 0.35)}px`;
+        frame.appendChild(pageNumber);
+      }
+      return frame;
+    }
+
+    function getOutputText(element) {
+      return (element.innerText || element.textContent || '')
+        .replace(/\u00a0/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function getSearchablePdfText(element) {
+      return getOutputText(element)
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[’‘]/g, "'")
+        .replace(/[“”]/g, '"')
+        .replace(/[—–−]/g, '-')
+        .replace(/…/g, '...')
+        .replace(/[•·]/g, '-')
+        .replace(/ß/g, 'ss')
+        .replace(/[^\x20-\x7e]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function addSearchablePdfText(pdf, text, pageWidthMm) {
+      if (!text) return;
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(1);
+      pdf.text(text, 1, 1.5, {
+        maxWidth: Math.max(1, pageWidthMm - 2),
+        lineHeightFactor: 1,
+        renderingMode: 'invisible'
+      });
+    }
+
+    function cleanupPrintDocument() {
+      if (printOriginalSlide === null) return;
+
+      window.removeEventListener('afterprint', cleanupPrintDocument);
+      const originalSlide = printOriginalSlide;
+      printOriginalSlide = null;
+      document.getElementById('print-staging').replaceChildren();
+      document.getElementById('print-page-style').textContent = '';
+      state.currentSlide = originalSlide;
+      syncControlsFromState();
+      renderDocument();
+      setExportLoading(false);
+    }
+
+    async function printAllPages(outputOptions = { marginMm: 0, showPageNumbers: false }) {
+      if (printOriginalSlide !== null) return;
+      if (activeCanvasEdit) finishCanvasEdit(true);
+
+      const staging = document.getElementById('print-staging');
+      const pageStyle = document.getElementById('print-page-style');
+      const originalCanvas = document.getElementById('document-canvas');
+      if (!staging || !pageStyle || !originalCanvas || typeof window.print !== 'function') {
+        showToast('Fitur cetak tidak tersedia di browser ini.', 'error');
+        return;
+      }
+
+      printOriginalSlide = state.currentSlide;
+      setExportLoading(true, 'Memeriksa tata letak dan menyiapkan halaman untuk cetak...');
+      try {
+        const totalPages = await stabilizeDocumentPagination();
+        const pageSize = PAGE_SIZES[state.pageRatio] || PAGE_SIZES.a4;
+        let pageHeightPx = pageSize.height || 0;
+
+        for (let page = 0; page < totalPages; page += 1) {
+          state.currentSlide = page;
+          renderDocument();
+          await waitForDocumentRender();
+
+          const clone = originalCanvas.cloneNode(true);
+          clone.id = `print-page-${page + 1}`;
+          clone.style.transform = 'none';
+          clone.style.boxShadow = 'none';
+          clone.style.margin = '0';
+          const currentPageHeightPx = pageSize.height || originalCanvas.offsetHeight;
+          const frame = createOutputPage(
+            clone,
+            page,
+            totalPages,
+            outputOptions,
+            pageSize.width,
+            currentPageHeightPx
+          );
+          frame.classList.add('print-page');
+          staging.appendChild(frame);
+          pageHeightPx = Math.max(pageHeightPx, currentPageHeightPx);
+        }
+
+        if (!pageSize.height) {
+          staging.querySelectorAll('.print-page').forEach((page) => {
+            page.style.height = `${pageHeightPx}px`;
+          });
+        }
+
+        const pxToMm = 25.4 / 96;
+        pageStyle.textContent = `@page { size: ${pageSize.width * pxToMm}mm ${pageHeightPx * pxToMm}mm; margin: 0; }`;
+        state.currentSlide = printOriginalSlide;
+        syncControlsFromState();
+        renderDocument();
+        await waitForDocumentRender();
+        setExportLoading(false);
+        window.addEventListener('afterprint', cleanupPrintDocument, { once: true });
+        window.print();
+      } catch (error) {
+        console.error('Kesalahan menyiapkan cetak:', error);
+        cleanupPrintDocument();
+        showToast(`Gagal menyiapkan cetak: ${error.message || 'Terjadi kesalahan'}`, 'error');
+      }
+    }
+
+    async function exportDocument(
+      format,
+      requestedPages = null,
+      exportScale = 2,
+      outputOptions = { marginMm: 0, showPageNumbers: false }
+    ) {
       if (typeof html2canvas === 'undefined') {
         showToast('Library html2canvas belum siap. Periksa koneksi internet Anda.', 'error');
         return;
@@ -1873,43 +3216,53 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         return;
       }
 
+      if (![1, 2, 3].includes(exportScale)) {
+        showToast('Pilih kualitas ekspor yang valid.', 'error');
+        return;
+      }
+
       const formatLabel = format.toUpperCase();
       const originalSlide = state.currentSlide;
       const staging = document.getElementById('export-staging');
       const originalCanvas = document.getElementById('document-canvas');
-      const totalPages = getDocumentPageCount();
-      const pages = requestedPages === null
-        ? Array.from({ length: totalPages }, (_, index) => index)
-        : [...new Set(requestedPages)].filter((page) =>
-          Number.isInteger(page) && page >= 0 && page < totalPages
-        ).sort((a, b) => a - b);
-      if (pages.length === 0) {
-        showToast('Tidak ada halaman valid yang dipilih untuk diekspor.', 'error');
-        return;
-      }
-
       const fileBase = `${sanitizeFilename(state.headline)}-${state.theme}`;
       const isRaster = format === 'png' || format === 'jpg';
       const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
-      const multipleImages = isRaster && pages.length > 1;
+      let totalPages = 0;
+      let pages = [];
+      let multipleImages = false;
       let zip = null;
       let singleImageBlob = null;
       let pdf = null;
+      const jpegQuality = { 1: 0.88, 2: 0.95, 3: 0.98 }[exportScale];
+      const pdfImageQuality = { 1: 0.9, 2: 0.96, 3: 0.98 }[exportScale];
 
-      setExportLoading(true, `Menyiapkan ${pages.length} halaman ${formatLabel} resolusi tinggi...`);
+      setExportLoading(true, `Memeriksa tata letak sebelum ekspor ${formatLabel}...`);
       try {
+        totalPages = await stabilizeDocumentPagination();
+        state.currentSlide = originalSlide;
+        renderDocument();
+        pages = requestedPages === null
+          ? Array.from({ length: totalPages }, (_, index) => index)
+          : [...new Set(requestedPages)].filter((page) =>
+            Number.isInteger(page) && page >= 0 && page < totalPages
+          ).sort((a, b) => a - b);
+        if (pages.length === 0) {
+          showToast('Tidak ada halaman valid yang dipilih untuk diekspor.', 'error');
+          return;
+        }
+
+        multipleImages = isRaster && pages.length > 1;
+        setExportLoading(true, `Menyiapkan ${pages.length} halaman ${formatLabel} kualitas ${exportScale}x...`);
         if (multipleImages) {
           if (!window.JSZip) throw new Error('Library ZIP belum tersedia untuk mengunduh beberapa halaman.');
           zip = new window.JSZip();
-        }
-        if (document.fonts && document.fonts.ready) {
-          await document.fonts.ready;
         }
 
         for (const page of pages) {
           state.currentSlide = page;
           renderDocument();
-          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await waitForDocumentRender();
 
           staging.innerHTML = '';
           const clone = originalCanvas.cloneNode(true);
@@ -1917,22 +3270,30 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
           clone.style.transform = 'none';
           clone.style.boxShadow = 'none';
           clone.style.margin = '0';
-          staging.appendChild(clone);
+          const pageWidthPx = originalCanvas.offsetWidth;
+          const pageHeightPx = originalCanvas.offsetHeight;
+          const frame = createOutputPage(
+            clone,
+            page,
+            totalPages,
+            outputOptions,
+            pageWidthPx,
+            pageHeightPx
+          );
+          staging.appendChild(frame);
           await new Promise((resolve) => setTimeout(resolve, 80));
 
-          const themeBg = THEMES[state.theme]?.bgSwatch || '#ffffff';
-          const renderedCanvas = await html2canvas(clone, {
-            scale: 2,
+          const renderedCanvas = await html2canvas(frame, {
+            scale: exportScale,
             useCORS: true,
-            backgroundColor: themeBg,
+            backgroundColor: null,
             logging: false,
-            width: clone.offsetWidth,
-            height: clone.offsetHeight
+            width: pageWidthPx,
+            height: pageHeightPx
           });
-          staging.innerHTML = '';
 
           if (isRaster) {
-            const blob = await canvasToBlob(renderedCanvas, mimeType, format === 'jpg' ? 0.95 : undefined);
+            const blob = await canvasToBlob(renderedCanvas, mimeType, format === 'jpg' ? jpegQuality : undefined);
             if (zip) {
               zip.file(`${fileBase}-page-${String(page + 1).padStart(2, '0')}.${format}`, blob);
             } else {
@@ -1943,8 +3304,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
               throw new Error('Library jsPDF tidak tersedia.');
             }
             const { jsPDF } = window.jspdf;
-            const pdfWidthMm = 210;
-            const pdfHeightMm = (renderedCanvas.height * pdfWidthMm) / renderedCanvas.width;
+            const pxToMm = 25.4 / 96;
+            const pdfWidthMm = pageWidthPx * pxToMm;
+            const pdfHeightMm = pageHeightPx * pxToMm;
             const orientation = pdfHeightMm >= pdfWidthMm ? 'portrait' : 'landscape';
             if (!pdf) {
               pdf = new jsPDF({
@@ -1956,7 +3318,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
               pdf.addPage([pdfWidthMm, pdfHeightMm], orientation);
             }
             pdf.addImage(
-              renderedCanvas.toDataURL('image/jpeg', 0.96),
+              renderedCanvas.toDataURL('image/jpeg', pdfImageQuality),
               'JPEG',
               0,
               0,
@@ -1965,7 +3327,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
               undefined,
               'FAST'
             );
+            addSearchablePdfText(pdf, getSearchablePdfText(frame), pdfWidthMm);
           }
+          staging.innerHTML = '';
           renderedCanvas.width = 0;
           renderedCanvas.height = 0;
         }

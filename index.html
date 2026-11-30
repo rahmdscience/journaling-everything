@@ -23,6 +23,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mammoth@1.9.1/mammoth.browser.min.js"></script>
 
+  <style id="print-page-style"></style>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body class="min-h-screen flex flex-col">
@@ -55,13 +56,32 @@
       </div>
     </div>
 
-    <!-- Tombol Ekspor & Cetak -->
+    <!-- Akses dokumen dan indikator penyimpanan -->
     <div class="flex items-center gap-2 flex-wrap">
+      <div class="flex max-w-52 flex-col items-start">
+        <button
+          type="button"
+          onclick="openDocumentManager()"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 transition hover:bg-stone-50"
+          aria-haspopup="dialog"
+          aria-controls="document-manager-dialog"
+        >
+          <span>Dokumen</span>
+          <span aria-hidden="true">⌄</span>
+        </button>
+        <span id="active-document-name" class="mt-1 max-w-52 truncate text-[10px] text-stone-500" title="Dokumen aktif">Memuat dokumen...</span>
+      </div>
+      <span id="workspace-save-status" data-status="saved" role="status" aria-live="polite" class="workspace-save-status">
+        <span class="workspace-save-indicator" aria-hidden="true"></span>
+        <span id="workspace-save-status-text">Tersimpan</span>
+      </span>
+
+      <!-- Tombol Ekspor & Cetak -->
       <button
         type="button"
         onclick="openExportDialog('png')"
         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 active:scale-[0.99] text-stone-800 border border-stone-300 transition cursor-pointer"
-        title="Unduh gambar PNG resolusi tinggi (2x)"
+        title="Unduh gambar PNG dengan kualitas 1×, 2×, atau 3×"
       >
         <svg class="w-4 h-4 text-emerald-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
@@ -75,7 +95,7 @@
         type="button"
         onclick="openExportDialog('jpg')"
         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-100 hover:bg-stone-200 active:scale-[0.99] text-stone-800 border border-stone-300 transition cursor-pointer"
-        title="Unduh gambar JPG resolusi tinggi (2x)"
+        title="Unduh gambar JPG dengan kualitas 1×, 2×, atau 3×"
       >
         <svg class="w-4 h-4 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -89,7 +109,7 @@
         type="button"
         onclick="openExportDialog('pdf')"
         class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-900 hover:bg-stone-800 active:scale-[0.99] text-white shadow-sm transition cursor-pointer"
-        title="Konversi dan unduh dokumen PDF"
+        title="Unduh PDF visual; untuk teks yang dapat dipilih, gunakan Cetak / PDF teks"
       >
         <svg class="w-4 h-4 text-rose-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -102,16 +122,16 @@
 
       <button
         type="button"
-        onclick="window.print()"
+        onclick="openExportDialog('print')"
         class="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-white hover:bg-stone-50 text-stone-700 border border-stone-300 transition cursor-pointer"
-        title="Cetak dokumen melalui dialog browser"
+        title="Atur margin dan nomor halaman, lalu cetak semua halaman"
       >
         <svg class="w-4 h-4 text-stone-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="6 9 6 2 18 2 18 9"></polyline>
           <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
           <rect x="6" y="14" width="12" height="8"></rect>
         </svg>
-        <span>Cetak</span>
+        <span>Cetak / PDF teks</span>
       </button>
     </div>
   </header>
@@ -293,6 +313,8 @@
 
         <!-- Toolbar Format Markdown -->
         <div class="flex flex-wrap items-center gap-1 bg-stone-100 p-1.5 rounded-xl border border-stone-200">
+          <button id="undo-content-button" type="button" onclick="undoContentChange()" aria-label="Urungkan perubahan" title="Urungkan perubahan (Ctrl+Z)" disabled class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition disabled:cursor-not-allowed disabled:opacity-40">↶</button>
+          <button id="redo-content-button" type="button" onclick="redoContentChange()" aria-label="Ulangi perubahan" title="Ulangi perubahan (Ctrl+Y)" disabled class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition disabled:cursor-not-allowed disabled:opacity-40">↷</button>
           <button type="button" onclick="insertMarkdown('h1')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Judul Bagian (H1)">H1</button>
           <button type="button" onclick="insertMarkdown('h2')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Sub-bagian (H2)">H2</button>
           <button type="button" onclick="insertMarkdown('bold')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-stone-200 text-stone-800 border border-stone-200 transition cursor-pointer" title="Tebal (Bold)">B</button>
@@ -500,7 +522,7 @@
           <span class="font-semibold text-stone-800">Pratinjau Langsung</span>
           <span class="hidden sm:inline text-stone-400">•</span>
           <span id="canvas-dimension-label" class="hidden sm:inline text-stone-500">A4 Portrait (794 × 1123 px)</span>
-          <span class="hidden md:inline text-[11px] text-stone-500">Klik blok teks di kertas untuk mengedit</span>
+          <span class="hidden md:inline text-[11px] text-stone-500">Klik blok untuk mengedit; blok terpotong diedit lewat naskah</span>
         </div>
 
         <div id="slide-navigation" class="hidden items-center gap-1 rounded-xl border border-stone-200 bg-white p-1">
@@ -589,6 +611,17 @@
 
   <!-- Toast Notification Container -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+  <div id="canvas-edit-menu" class="canvas-edit-menu hidden" role="toolbar" aria-label="Aksi edit blok">
+    <span id="canvas-edit-label" class="text-stone-700">Mengedit blok</span>
+    <div id="table-edit-actions" class="hidden flex flex-wrap items-center gap-1" role="group" aria-label="Aksi tabel">
+      <button type="button" data-table-action="add-row">Tambah baris</button>
+      <button type="button" data-table-action="remove-row">Hapus baris</button>
+      <button type="button" data-table-action="add-column">Tambah kolom</button>
+      <button type="button" data-table-action="remove-column">Hapus kolom</button>
+    </div>
+    <button type="button" class="edit-cancel" data-edit-action="cancel" title="Batalkan edit (Escape)">Batalkan</button>
+    <button type="button" class="edit-save" data-edit-action="save" title="Simpan edit (Ctrl+Enter)">Simpan</button>
+  </div>
   <div id="text-move-menu" class="text-move-menu hidden" role="dialog" aria-label="Pindahkan teks terpilih">
     <label for="move-target-select">Pindahkan ke</label>
     <select id="move-target-select"></select>
@@ -605,25 +638,134 @@
         <button type="button" onclick="closeExportDialog()" aria-label="Tutup" class="rounded-lg px-2 py-1 text-lg leading-none text-stone-500 hover:bg-stone-100">×</button>
       </div>
       <div class="space-y-3 overflow-y-auto p-5">
-        <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
-          <input type="radio" name="export-range" value="all" checked onchange="toggleExportPageSelection()" class="mt-0.5 accent-stone-900" />
-          <span><strong class="block text-stone-900">Semua halaman</strong><span id="export-all-count" class="text-stone-500"></span></span>
-        </label>
-        <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
-          <input type="radio" name="export-range" value="selected" onchange="toggleExportPageSelection()" class="mt-0.5 accent-stone-900" />
-          <span><strong class="block text-stone-900">Pilih halaman</strong><span class="text-stone-500">Centang halaman yang ingin diunduh.</span></span>
-        </label>
-        <div id="export-page-selection" class="hidden max-h-52 space-y-1 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2"></div>
+        <div id="export-quality-controls" class="rounded-xl border border-stone-200 bg-stone-50 p-3">
+          <label for="export-scale" class="block text-xs font-semibold text-stone-800">Kualitas gambar</label>
+          <select id="export-scale" class="mt-2 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800">
+            <option value="1">Ringkas — 1×</option>
+            <option value="2" selected>Seimbang — 2×</option>
+            <option value="3">Tinggi — 3×</option>
+          </select>
+          <p class="mt-1.5 text-[10px] leading-relaxed text-stone-500">Kualitas lebih tinggi menghasilkan berkas lebih besar dan membutuhkan lebih banyak memori.</p>
+        </div>
+        <div class="rounded-xl border border-stone-200 p-3">
+          <label for="export-margin" class="block text-xs font-semibold text-stone-800">Margin tepi</label>
+          <select id="export-margin" onchange="ensurePageNumberMargin()" class="mt-2 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800">
+            <option value="0">Tanpa margin tambahan</option>
+            <option value="5">Rapat — 5 mm</option>
+            <option value="10">Seimbang — 10 mm</option>
+            <option value="15">Lega — 15 mm</option>
+            <option value="20">Lebar — 20 mm</option>
+          </select>
+          <label class="mt-3 flex cursor-pointer items-start gap-2 text-xs text-stone-700">
+            <input id="export-page-numbers" type="checkbox" onchange="ensurePageNumberMargin()" class="mt-0.5 accent-stone-900" />
+            <span><strong class="block text-stone-900">Nomor halaman</strong><span class="text-stone-500">Tampilkan “Halaman n dari total” pada keluaran.</span></span>
+          </label>
+          <p id="export-options-hint" class="mt-2 text-[10px] leading-relaxed text-stone-500">Margin adalah jarak minimum dan rasio desain tetap dijaga. Nomor halaman memerlukan margin minimal 10 mm.</p>
+          <p id="pdf-text-layer-note" class="mt-2 hidden text-[10px] leading-relaxed text-stone-500">PDF unduhan mempertahankan tampilan visual dan menyertakan lapisan teks untuk pencarian/salin. Untuk PDF dengan teks HTML native, gunakan Cetak / PDF teks.</p>
+        </div>
+        <div id="export-range-controls" class="space-y-3">
+          <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+            <input type="radio" name="export-range" value="all" checked onchange="toggleExportPageSelection()" class="mt-0.5 accent-stone-900" />
+            <span><strong class="block text-stone-900">Semua halaman</strong><span id="export-all-count" class="text-stone-500"></span></span>
+          </label>
+          <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+            <input type="radio" name="export-range" value="selected" onchange="toggleExportPageSelection()" class="mt-0.5 accent-stone-900" />
+            <span><strong class="block text-stone-900">Pilih halaman</strong><span class="text-stone-500">Centang halaman yang ingin diunduh.</span></span>
+          </label>
+          <div id="export-page-selection" class="hidden max-h-52 space-y-1 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2"></div>
+        </div>
       </div>
       <div class="flex justify-end gap-2 border-t border-stone-200 px-5 py-4">
         <button type="button" onclick="closeExportDialog()" class="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50">Batal</button>
-        <button type="button" onclick="confirmExport()" class="rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800">Unduh</button>
+        <button id="export-confirm-button" type="button" onclick="confirmExport()" class="rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800">Unduh</button>
       </div>
     </div>
   </dialog>
 
+  <dialog id="document-manager-dialog" class="workspace-dialog" aria-labelledby="document-manager-title">
+    <div class="workspace-dialog-panel">
+      <header class="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4">
+        <div>
+          <h2 id="document-manager-title" class="text-sm font-bold text-stone-900">Dokumen</h2>
+          <p class="mt-1 text-xs text-stone-500">Dokumen disimpan di browser ini. Impor cadangan menambahkan salinan, bukan menimpa.</p>
+        </div>
+        <button type="button" onclick="closeDocumentManager()" aria-label="Tutup pengelola dokumen" class="rounded-lg px-2 py-1 text-lg leading-none text-stone-500 hover:bg-stone-100">×</button>
+      </header>
+      <div class="space-y-3 overflow-y-auto p-4 sm:p-5">
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <label class="sr-only" for="document-search">Cari dokumen</label>
+          <input id="document-search" type="search" placeholder="Cari nama dokumen..." class="workspace-input" />
+          <label class="sr-only" for="document-filter">Filter dokumen</label>
+          <select id="document-filter" class="workspace-input sm:w-36">
+            <option value="active">Dokumen aktif</option>
+            <option value="archived">Arsip</option>
+            <option value="all">Semua</option>
+          </select>
+          <button type="button" onclick="createNewDocument()" class="workspace-primary-button">+ Dokumen baru</button>
+        </div>
+        <div id="document-list" class="max-h-[48vh] space-y-2 overflow-y-auto pr-1" aria-live="polite"></div>
+      </div>
+      <footer class="flex flex-col gap-2 border-t border-stone-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <p id="backup-status" role="status" aria-live="polite" class="text-[11px] text-stone-500"></p>
+        <div class="flex flex-wrap justify-end gap-2">
+          <button type="button" onclick="downloadWorkspaceBackup()" class="workspace-secondary-button">Unduh cadangan</button>
+          <label class="workspace-secondary-button cursor-pointer">
+            Impor cadangan
+            <input id="workspace-backup-file" type="file" accept=".json,application/json" onchange="importWorkspaceBackup(this.files[0])" class="sr-only" />
+          </label>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="version-dialog" class="workspace-dialog" aria-labelledby="version-dialog-title">
+    <div class="workspace-dialog-panel">
+      <header class="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4">
+        <div class="min-w-0">
+          <h2 id="version-dialog-title" class="text-sm font-bold text-stone-900">Riwayat versi</h2>
+          <p id="version-document-name" class="mt-1 truncate text-xs text-stone-500"></p>
+        </div>
+        <button type="button" onclick="closeVersionDialog()" aria-label="Tutup riwayat versi" class="rounded-lg px-2 py-1 text-lg leading-none text-stone-500 hover:bg-stone-100">×</button>
+      </header>
+      <div class="space-y-3 p-4 sm:p-5">
+        <p class="text-xs leading-relaxed text-stone-600">Versi menyimpan salinan isi dan tata letak. Pemulihan membuat salinan pengaman dari kondisi saat ini terlebih dahulu.</p>
+        <button type="button" onclick="saveDocumentVersion()" class="workspace-primary-button w-full">Simpan versi saat ini</button>
+        <div id="version-restore-confirm" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-3" role="group" aria-labelledby="version-restore-confirm-label">
+          <p id="version-restore-confirm-label" class="text-xs leading-relaxed text-amber-950"></p>
+          <div class="mt-3 flex justify-end gap-2">
+            <button type="button" onclick="cancelRestoreDocumentVersion()" class="workspace-secondary-button">Batal</button>
+            <button type="button" onclick="confirmRestoreDocumentVersion()" class="workspace-primary-button">Pulihkan versi</button>
+          </div>
+        </div>
+        <div id="version-list" class="max-h-[45vh] space-y-2 overflow-y-auto"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="rename-dialog" class="workspace-dialog" aria-labelledby="rename-dialog-title">
+    <form class="workspace-dialog-panel" onsubmit="event.preventDefault(); saveDocumentRename();">
+      <header class="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4">
+        <div>
+          <h2 id="rename-dialog-title" class="text-sm font-bold text-stone-900">Ganti nama dokumen</h2>
+          <p class="mt-1 text-xs text-stone-500">Nama ini hanya untuk mengatur dokumen di perpustakaan.</p>
+        </div>
+        <button type="button" onclick="closeRenameDialog()" aria-label="Batal mengganti nama" class="rounded-lg px-2 py-1 text-lg leading-none text-stone-500 hover:bg-stone-100">×</button>
+      </header>
+      <div class="space-y-2 p-5">
+        <label for="rename-document-input" class="block text-xs font-semibold text-stone-700">Nama dokumen</label>
+        <input id="rename-document-input" maxlength="120" type="text" class="workspace-input w-full" />
+        <p id="rename-document-error" role="alert" class="min-h-4 text-[11px] text-rose-700"></p>
+      </div>
+      <footer class="flex justify-end gap-2 border-t border-stone-200 px-5 py-4">
+        <button type="button" onclick="closeRenameDialog()" class="workspace-secondary-button">Batal</button>
+        <button type="submit" class="workspace-primary-button">Simpan nama</button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- Container Tersembunyi untuk Render Ekspor 1:1 Bebas Zoom -->
   <div id="export-staging" aria-hidden="true"></div>
+  <div id="print-staging" aria-hidden="true"></div>
 
   <!-- ========================================================================
        LOGIKA APLIKASI JAVASCRIPT

@@ -185,6 +185,19 @@
       page-break-inside: avoid;
     }
 
+    .doc-body thead {
+      display: table-header-group;
+    }
+
+    .doc-body tfoot {
+      display: table-footer-group;
+    }
+
+    .doc-body tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
     .doc-body th,
     .doc-body td {
       border: 1px solid rgba(68, 64, 60, 0.4);
@@ -248,6 +261,58 @@
       cursor: pointer;
     }
 
+    .canvas-edit-menu {
+      position: fixed;
+      z-index: 65;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      max-width: calc(100vw - 16px);
+      padding: 8px;
+      border: 1px solid #d6d3d1;
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 10px 30px rgba(28, 25, 23, 0.18);
+      font: 600 11px/1.3 Inter, sans-serif;
+    }
+
+    #canvas-edit-menu.hidden {
+      display: none;
+    }
+
+    #table-edit-actions.hidden {
+      display: none;
+    }
+
+    .canvas-edit-menu button {
+      min-height: 32px;
+      border: 1px solid #d6d3d1;
+      border-radius: 8px;
+      padding: 5px 8px;
+      background: #fff;
+      color: #292524;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .canvas-edit-menu button:disabled {
+      cursor: not-allowed;
+      opacity: 0.45;
+    }
+
+    .canvas-edit-menu .edit-save {
+      border-color: #292524;
+      background: #292524;
+      color: #fff;
+    }
+
+    .canvas-edit-menu .edit-cancel {
+      border-color: #d6d3d1;
+      background: #fff;
+      color: #292524;
+    }
+
     @media (max-width: 560px) {
       .doc-body.doc-columns-4,
       .doc-body.doc-columns-5 {
@@ -257,6 +322,12 @@
 
       .text-move-menu {
         flex-wrap: wrap;
+      }
+
+      .canvas-edit-menu {
+        left: 8px !important;
+        right: 8px;
+        justify-content: center;
       }
     }
 
@@ -779,36 +850,61 @@
        9. PRINT MEDIA QUERY (CETAK LANGSUNG BROWSER)
        ========================================================================== */
     @media print {
+      @page {
+        margin: 0;
+      }
+
+      html,
       body {
+        width: auto !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
         background: #ffffff !important;
       }
-      #app-header,
-      #editor-panel,
-      #preview-toolbar,
-      #toast-container,
-      #loading-overlay {
+
+      body {
+        display: block !important;
+        min-height: 0 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      body > :not(#print-staging) {
         display: none !important;
       }
-      #main-workspace,
-      #preview-panel,
-      #preview-viewport,
-      #canvas-scale-wrapper {
-        display: block !important;
+
+      #print-staging {
         position: static !important;
+        display: block !important;
         width: auto !important;
         height: auto !important;
         overflow: visible !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        background: none !important;
-        transform: none !important;
+        visibility: visible !important;
       }
-      #document-canvas {
+
+      #print-staging .print-page {
+        box-sizing: border-box !important;
+        display: block !important;
+        position: relative !important;
+        max-width: none !important;
+        margin: 0 !important;
+        overflow: hidden !important;
         transform: none !important;
         box-shadow: none !important;
-        width: 100% !important;
-        max-width: 100% !important;
-        margin: 0 auto !important;
+        break-after: page;
+        page-break-after: always;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      #print-staging .print-page:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
+
+      #print-staging .grid-drag-handle {
+        display: none !important;
       }
     }
 
@@ -818,6 +914,32 @@
   top: 0;
   pointer-events: none;
   z-index: -1;
+}
+
+#print-staging {
+  position: fixed;
+  left: -100000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.output-page-frame {
+  position: relative;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.output-page-number {
+  position: absolute;
+  z-index: 20;
+  left: 50%;
+  color: #57534e;
+  font: 500 11px/1.2 Inter, Arial, sans-serif;
+  text-align: center;
+  white-space: nowrap;
+  transform: translateX(-50%);
 }
 
 #export-dialog {
@@ -832,6 +954,186 @@
 #export-dialog::backdrop {
   background: rgba(28, 25, 23, 0.45);
   backdrop-filter: blur(2px);
+}
+
+.workspace-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 6px 8px;
+  border: 1px solid #e7e5e4;
+  border-radius: 999px;
+  background: #fafaf9;
+  color: #57534e;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.workspace-save-status[data-status="pending"] {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.workspace-save-status[data-status="error"] {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.workspace-save-indicator {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #059669;
+}
+
+#workspace-save-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-save-status[data-status="pending"] .workspace-save-indicator {
+  background: #d97706;
+  animation: workspace-save-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.workspace-save-status[data-status="error"] .workspace-save-indicator {
+  background: #dc2626;
+}
+
+@keyframes workspace-save-pulse {
+  to { opacity: 0.4; }
+}
+
+.workspace-dialog {
+  width: min(94vw, 46rem);
+  max-width: none;
+  max-height: 90vh;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  color: #1c1917;
+  background: transparent;
+}
+
+#version-dialog {
+  width: min(94vw, 34rem);
+}
+
+.workspace-dialog::backdrop {
+  background: rgba(28, 25, 23, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+.workspace-dialog-panel {
+  display: flex;
+  max-height: 90vh;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #e7e5e4;
+  border-radius: 1rem;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(28, 25, 23, 0.22);
+}
+
+.workspace-input {
+  min-width: 0;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  background: #fff;
+  color: #292524;
+  font-size: 0.75rem;
+}
+
+.workspace-input:focus-visible,
+.workspace-document-row button:focus-visible,
+.workspace-primary-button:focus-visible,
+.workspace-secondary-button:focus-visible {
+  outline: 2px solid #57534e;
+  outline-offset: 2px;
+}
+
+.workspace-document-row {
+  border: 1px solid #e7e5e4;
+  border-radius: 0.85rem;
+  padding: 0.75rem;
+  background: #fff;
+}
+
+.workspace-document-row button,
+.workspace-primary-button,
+.workspace-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.65rem;
+  padding: 0.35rem 0.65rem;
+  background: #fafaf9;
+  color: #44403c;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.workspace-document-row button:hover,
+.workspace-secondary-button:hover {
+  border-color: #a8a29e;
+  background: #f5f5f4;
+}
+
+.workspace-document-row button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.workspace-primary-button {
+  border-color: #292524;
+  background: #292524;
+  color: #fff;
+}
+
+.workspace-primary-button:hover {
+  border-color: #44403c;
+  background: #44403c;
+}
+
+.workspace-secondary-button {
+  cursor: pointer;
+}
+
+@media (max-width: 560px) {
+  .workspace-save-status {
+    max-width: 132px;
+    padding: 5px 7px;
+    font-size: 9px;
+  }
+
+  .workspace-dialog {
+    width: calc(100vw - 1rem);
+    max-height: calc(100vh - 1rem);
+    border-radius: 0.85rem;
+  }
+
+  .workspace-dialog-panel {
+    max-height: calc(100vh - 1rem);
+    border-radius: 0.85rem;
+  }
+}
+
+@media print {
+  .workspace-dialog {
+    display: none !important;
+  }
 }
 
 .paper-distressed .paper-texture-layer {
