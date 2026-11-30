@@ -27,6 +27,7 @@ Editor dokumen lokal dengan kanvas langsung, tema kertas, dan ekspor visual.
 | ✍️ | **Menulis dengan Markdown** | Tulis atau tempel Markdown, lalu lihat hasilnya langsung di kanvas. Impor berkas `.txt`, `.md`, `.json`, dan `.docx`. |
 | 📐 | **Mengatur tampilan halaman** | Pilih ukuran dan orientasi halaman, tema kertas, tipografi, metadata, serta tata letak kolom. |
 | 🖊️ | **Mengedit langsung di kanvas** | Klik blok teks untuk mengeditnya tanpa kembali ke editor. Tabel Markdown dikenali otomatis dan menyediakan aksi untuk menambah atau menghapus baris dan kolom. |
+| ↵ | **Mengatur awal halaman** | Tekan **Ctrl+Enter** di editor untuk menambahkan pemisah halaman; teks setelahnya dimulai di kertas baru. Enter biasa tetap membuat baris baru. |
 | 📚 | **Mengelola dokumen** | Buat, cari, ganti nama, duplikasi, arsipkan, dan pulihkan dokumen. Riwayat menyimpan hingga 10 versi per dokumen. |
 | 🗂️ | **Membuat cadangan** | Unduh seluruh dokumen dan riwayat sebagai JSON, lalu impor sebagai salinan tanpa menimpa dokumen yang sudah ada. |
 | 🖨️ | **Mengekspor hasil** | Unduh PNG, JPG, atau PDF; pilih kualitas gambar dan margin; tambahkan nomor halaman; atau gunakan alur cetak PDF berbasis teks. |

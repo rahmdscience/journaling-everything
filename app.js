@@ -1,6 +1,8 @@
     /**
      * 1. KONFIGURASI TEMA & IDENTITAS VISUAL
      */
+    const PAGE_BREAK_MARKER = '<!-- pagebreak -->';
+
     const THEMES = {
       newspaper: {
         id: 'newspaper',
@@ -1554,6 +1556,27 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       updateState('content', updated);
     }
 
+    function insertPageBreakAtCursor() {
+      const editor = document.getElementById('markdown-editor');
+      const value = editor.value;
+      const before = value.slice(0, editor.selectionStart);
+      const after = value.slice(editor.selectionEnd);
+      const separatorBefore = before.endsWith('\n\n') || before.length === 0
+        ? ''
+        : before.endsWith('\n') ? '\n' : '\n\n';
+      const separatorAfter = after.startsWith('\n\n') || after.length === 0
+        ? ''
+        : after.startsWith('\n') ? '\n' : '\n\n';
+      const insertion = `${separatorBefore}${PAGE_BREAK_MARKER}${separatorAfter}`;
+      const updated = `${before}${insertion}${after}`;
+      const cursor = before.length + insertion.length;
+
+      updateState('content', updated, false, 'page-break');
+      editor.focus();
+      editor.setSelectionRange(cursor, cursor);
+      showToast('Pemisah halaman ditambahkan. Konten setelahnya dimulai di kertas baru.');
+    }
+
     /**
      * 9. PARSING MARKDOWN, SANITASI & DROP CAP
      */
@@ -1577,6 +1600,20 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         // Sanitasi tag berbahaya sambil mempertahankan format tipografi Markdown
         const temp = document.createElement('div');
         temp.innerHTML = rawHtml;
+        const commentWalker = document.createTreeWalker(temp, NodeFilter.SHOW_COMMENT);
+        const pageBreakComments = [];
+        let comment = commentWalker.nextNode();
+        while (comment) {
+          if (comment.data.trim().toLowerCase() === 'pagebreak') {
+            pageBreakComments.push(comment);
+          }
+          comment = commentWalker.nextNode();
+        }
+        pageBreakComments.forEach((pageBreakComment) => {
+          const marker = document.createElement('div');
+          marker.dataset.pageBreak = 'true';
+          pageBreakComment.replaceWith(marker);
+        });
         temp.querySelectorAll('script, iframe, object, embed, form').forEach((el) => el.remove());
         temp.querySelectorAll('*').forEach((el) => {
           [...el.attributes].forEach((attr) => {
@@ -1590,7 +1627,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       // Fallback sederhana jika CDN marked belum termuat
       return (mdText || '')
         .split(/\n\n+/)
-        .map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
+        .map((p) => /^<!--\s*pagebreak\s*-->$/i.test(p.trim())
+          ? '<div data-page-break="true"></div>'
+          : `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
         .join('');
     }
 
@@ -1725,13 +1764,14 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         wordCount += blockWordCount;
         const sourceRange = sourceRanges?.[blockIndex] || null;
         node.dataset.sourceBlockIndex = String(blockIndex);
-        if (sourceRange) {
+        const isPageBreak = node.dataset.pageBreak === 'true';
+        if (sourceRange && !isPageBreak) {
           node.dataset.sourceEditable = 'true';
           node.title = 'Klik untuk mengedit teks';
         } else {
           node.dataset.sourceEditable = 'false';
         }
-        return { node, runs, wordCount: blockWordCount, sourceRange };
+        return { node, runs, wordCount: blockWordCount, sourceRange, isPageBreak };
       });
 
       markdownContentCache = { source: markdown, blocks, wordCount };
@@ -1742,12 +1782,64 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       return parseMarkdownContent(markdown).wordCount;
     }
 
+    function getManualPageRanges(content, maxWords, targetPageCount) {
+      if (!content.blocks.some((block) => block.isPageBreak)) return null;
+
+      const segments = [];
+      let segmentStart = 0;
+      let segmentWordCount = 0;
+      for (const block of content.blocks) {
+        if (block.isPageBreak) {
+          segments.push({ start: segmentStart, wordCount: segmentWordCount });
+          segmentStart += segmentWordCount;
+          segmentWordCount = 0;
+        } else {
+          segmentWordCount += block.wordCount;
+        }
+      }
+      segments.push({ start: segmentStart, wordCount: segmentWordCount });
+
+      const pagesPerSegment = segments.map((segment) =>
+        Math.max(1, Math.ceil(segment.wordCount / maxWords))
+      );
+      const minimumPageCount = pagesPerSegment.reduce((total, count) => total + count, 0);
+      const requestedPageCount = Math.max(minimumPageCount, Number(targetPageCount) || 0);
+      let extraPages = requestedPageCount - minimumPageCount;
+
+      while (extraPages > 0) {
+        let targetSegment = segments.length - 1;
+        let highestWordsPerPage = 0;
+        for (let index = 0; index < segments.length; index += 1) {
+          const wordsPerPage = segments[index].wordCount / pagesPerSegment[index];
+          if (wordsPerPage > highestWordsPerPage) {
+            highestWordsPerPage = wordsPerPage;
+            targetSegment = index;
+          }
+        }
+        pagesPerSegment[targetSegment] += 1;
+        extraPages -= 1;
+      }
+
+      const pageRanges = [];
+      segments.forEach((segment, segmentIndex) => {
+        const pages = pagesPerSegment[segmentIndex];
+        for (let page = 0; page < pages; page += 1) {
+          pageRanges.push({
+            start: segment.start + Math.floor(segment.wordCount * page / pages),
+            end: segment.start + Math.floor(segment.wordCount * (page + 1) / pages)
+          });
+        }
+      });
+      return pageRanges;
+    }
+
     function getDocumentPageCount(wordCount = getDocumentWordCount()) {
       const maxWords = Math.max(
         20,
         Number(effectiveMaxWordsPerPage || state.maxWordsPerPage) || 300
       );
-      const pagesForContent = Math.max(1, Math.ceil(wordCount / maxWords));
+      const manualPageRanges = getManualPageRanges(parseMarkdownContent(), maxWords);
+      const pagesForContent = manualPageRanges?.length || Math.max(1, Math.ceil(wordCount / maxWords));
       return SOCIAL_PAGE_SIZES.has(state.pageRatio)
         ? Math.max(state.slideCount, pagesForContent)
         : pagesForContent;
@@ -1881,8 +1973,10 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const wordsPerPage = isOverflowPagination
         ? maxWords
         : Math.max(1, Math.ceil(content.wordCount / pageCount));
-      const pageStart = pageIndex * wordsPerPage;
-      const pageEnd = Math.min(content.wordCount, pageStart + wordsPerPage);
+      const manualPageRanges = getManualPageRanges(content, maxWords, pageCount);
+      const pageStart = manualPageRanges?.[pageIndex]?.start ?? pageIndex * wordsPerPage;
+      const pageEnd = manualPageRanges?.[pageIndex]?.end ??
+        Math.min(content.wordCount, pageStart + wordsPerPage);
       const pageBlocks = [];
       let wordOffset = 0;
 
@@ -1891,11 +1985,14 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         const blockEnd = wordOffset + block.wordCount;
         if (block.wordCount === 0) {
           if (
-            (content.wordCount === 0 && pageIndex === 0) ||
+            !block.isPageBreak &&
             (
-              pageEnd > pageStart &&
-              wordOffset >= pageStart &&
-              (wordOffset < pageEnd || (pageIndex === pageCount - 1 && wordOffset === pageEnd))
+              (content.wordCount === 0 && pageIndex === 0) ||
+              (
+                pageEnd > pageStart &&
+                wordOffset >= pageStart &&
+                (wordOffset < pageEnd || (pageIndex === pageCount - 1 && wordOffset === pageEnd))
+              )
             )
           ) {
             pageBlocks.push(block.node.outerHTML);
@@ -2240,7 +2337,10 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         ) return;
 
         const key = event.key.toLowerCase();
-        if (key === 'z') {
+        if (key === 'enter' && !event.shiftKey) {
+          event.preventDefault();
+          insertPageBreakAtCursor();
+        } else if (key === 'z') {
           event.preventDefault();
           if (event.shiftKey) redoContentChange();
           else undoContentChange();
