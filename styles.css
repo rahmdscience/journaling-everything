@@ -79,6 +79,8 @@
       position: relative;
       z-index: 2;
       height: 100%;
+      box-sizing: border-box;
+      padding-bottom: 38px;
     }
 
     .doc-body.doc-columns-1,
@@ -97,6 +99,10 @@
       position: relative;
       min-width: 0;
       overflow-wrap: anywhere;
+    }
+
+    .doc-body .doc-grid-cell-has-table {
+      grid-column: 1 / -1;
     }
 
     .grid-drag-handle {
@@ -166,6 +172,47 @@
     .doc-body p {
       margin-top: 0;
       margin-bottom: 0.95em;
+    }
+
+    .doc-body table {
+      width: 100%;
+      margin: 1em 0;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 0.9em;
+      line-height: 1.45;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .doc-body th,
+    .doc-body td {
+      border: 1px solid rgba(68, 64, 60, 0.4);
+      padding: 7px 8px;
+      text-align: left;
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+
+    .doc-body th {
+      background: rgba(120, 113, 108, 0.12);
+      font-weight: 700;
+    }
+
+    .doc-body [data-source-editable="true"] {
+      cursor: text;
+    }
+
+    .doc-body [data-source-editable="true"]:hover:not([contenteditable="true"]) {
+      outline: 1px dashed rgba(120, 113, 108, 0.55);
+      outline-offset: 3px;
+    }
+
+    .doc-body [contenteditable="true"] {
+      outline: 2px solid rgba(146, 64, 14, 0.58);
+      outline-offset: 3px;
+      border-radius: 2px;
+      cursor: text;
     }
 
     .text-move-menu {

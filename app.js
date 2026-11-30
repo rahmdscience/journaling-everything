@@ -356,6 +356,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       blocks: [],
       wordCount: 0
     };
+    let effectiveMaxWordsPerPage = null;
 
     /**
      * 4. INISIALISASI APLIKASI
@@ -548,7 +549,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       document.getElementById('slide-indicator').textContent =
         `Halaman ${state.currentSlide + 1} / ${pageCount}`;
       document.getElementById('page-capacity-summary').textContent =
-        `${wordCount} kata saat ini · otomatis menjadi ${pageCount} halaman.`;
+        effectiveMaxWordsPerPage && effectiveMaxWordsPerPage < state.maxWordsPerPage
+          ? `${wordCount} kata · batas aman ${effectiveMaxWordsPerPage} kata/halaman · ${pageCount} halaman.`
+          : `${wordCount} kata saat ini · otomatis menjadi ${pageCount} halaman.`;
 
       // Tombol Jumlah Kolom
       document.querySelectorAll('.cols-btn').forEach((btn) => {
@@ -623,14 +626,15 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     /**
      * 7. HANDLER PERUBAHAN STATE & PRESET
      */
-    function updateState(key, value) {
+    function updateState(key, value, preserveCurrentSlide = false) {
+      effectiveMaxWordsPerPage = null;
       if (key === 'maxWordsPerPage') {
         value = Math.min(2000, Math.max(50, parseInt(value, 10) || 300));
       }
       state[key] = value;
       if (['content', 'columns', 'rows', 'slideCount', 'maxWordsPerPage', 'pageRatio'].includes(key)) {
         state.slideLayouts = {};
-        state.currentSlide = 0;
+        if (!preserveCurrentSlide) state.currentSlide = 0;
       }
       saveState();
       syncControlsFromState();
@@ -699,6 +703,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       state.textAlign = themeObj.defaultAlign;
       state.dropCap = themeObj.defaultDropCap;
 
+      effectiveMaxWordsPerPage = null;
       saveState();
       buildThemeCards();
       syncControlsFromState();
@@ -708,6 +713,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
 
     function setThemeAccent(colorValue) {
       state.themeAccents[state.theme] = colorValue;
+      effectiveMaxWordsPerPage = null;
       saveState();
       syncControlsFromState();
       renderDocument();
@@ -730,6 +736,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       state.dropCap = preset.dropCap;
       state.textAlign = preset.textAlign;
 
+      effectiveMaxWordsPerPage = null;
       saveState();
       buildThemeCards();
       syncControlsFromState();
@@ -843,6 +850,30 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         .join('');
     }
 
+    function getMarkdownSourceRanges(markdown, blockCount) {
+      if (typeof marked !== 'undefined') {
+        const ranges = [];
+        let offset = 0;
+        for (const token of marked.lexer(markdown || '')) {
+          const raw = token.raw || '';
+          const start = offset;
+          offset += raw.length;
+          if (token.type !== 'space' && raw.trim()) {
+            ranges.push({ start, end: offset });
+          }
+        }
+        if (ranges.length === blockCount) return ranges;
+      }
+
+      const ranges = [];
+      const pattern = /\S(?:[\s\S]*?\S)?(?=\n[ \t]*\n|$)/g;
+      let match;
+      while ((match = pattern.exec(markdown || '')) !== null) {
+        ranges.push({ start: match.index, end: match.index + match[0].length });
+      }
+      return ranges.length === blockCount ? ranges : null;
+    }
+
     function applyDropCapToBody(bodyContainer) {
       if (!state.dropCap || !bodyContainer) return;
 
@@ -907,8 +938,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
 
       const parsed = document.createElement('div');
       parsed.innerHTML = parseAndSanitizeMarkdown(markdown);
+      const sourceRanges = getMarkdownSourceRanges(markdown, parsed.children.length);
       let wordCount = 0;
-      const blocks = [...parsed.children].map((node) => {
+      const blocks = [...parsed.children].map((node, blockIndex) => {
         const runs = [];
         let blockWordCount = 0;
         const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
@@ -933,7 +965,13 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
           textNode = walker.nextNode();
         }
         wordCount += blockWordCount;
-        return { node, runs, wordCount: blockWordCount };
+        const sourceRange = sourceRanges?.[blockIndex] || null;
+        if (sourceRange) {
+          node.dataset.sourceBlockIndex = String(blockIndex);
+          node.dataset.sourceEditable = 'true';
+          node.title = 'Klik untuk mengedit teks';
+        }
+        return { node, runs, wordCount: blockWordCount, sourceRange };
       });
 
       markdownContentCache = { source: markdown, blocks, wordCount };
@@ -945,7 +983,10 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     }
 
     function getDocumentPageCount(wordCount = getDocumentWordCount()) {
-      const maxWords = Math.max(50, Number(state.maxWordsPerPage) || 300);
+      const maxWords = Math.max(
+        20,
+        Number(effectiveMaxWordsPerPage || state.maxWordsPerPage) || 300
+      );
       const pagesForContent = Math.max(1, Math.ceil(wordCount / maxWords));
       return SOCIAL_PAGE_SIZES.has(state.pageRatio)
         ? Math.max(state.slideCount, pagesForContent)
@@ -985,11 +1026,15 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const fragment = range.cloneContents();
       const wrapper = block.node.cloneNode(false);
       wrapper.appendChild(fragment);
+      wrapper.dataset.sourceEditable = 'false';
       return wrapper.outerHTML;
     }
 
     function splitMarkdownIntoSlots(content, pageCount, slotsPerPage, pageIndex) {
-      const maxWords = Math.max(50, Number(state.maxWordsPerPage) || 300);
+      const maxWords = Math.max(
+        20,
+        Number(effectiveMaxWordsPerPage || state.maxWordsPerPage) || 300
+      );
       const isOverflowPagination = !SOCIAL_PAGE_SIZES.has(state.pageRatio) ||
         pageCount > state.slideCount;
       const wordsPerPage = isOverflowPagination
@@ -1017,7 +1062,11 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
           const localStart = Math.max(0, pageStart - wordOffset);
           const localEnd = Math.min(block.wordCount, pageEnd - wordOffset);
           if (localStart < localEnd) {
-            pageBlocks.push(sliceMarkdownBlock(block, localStart, localEnd));
+            pageBlocks.push(
+              localStart === 0 && localEnd === block.wordCount
+                ? block.node.outerHTML
+                : sliceMarkdownBlock(block, localStart, localEnd)
+            );
           }
         }
         wordOffset = blockEnd;
@@ -1026,12 +1075,140 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       return balanceBlocks(pageBlocks.filter(Boolean), slotsPerPage);
     }
 
+    function serializeInlineMarkdown(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || '';
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+      const content = [...node.childNodes].map(serializeInlineMarkdown).join('');
+      switch (node.tagName) {
+        case 'BR': return '\n';
+        case 'STRONG':
+        case 'B': return `**${content}**`;
+        case 'EM':
+        case 'I': return `*${content}*`;
+        case 'DEL':
+        case 'S': return `~~${content}~~`;
+        case 'CODE': return `\`${content}\``;
+        case 'A': {
+          const href = node.getAttribute('href') || '';
+          return href ? `[${content}](${href})` : content;
+        }
+        default: return content;
+      }
+    }
+
+    function serializeMarkdownBlock(block) {
+      const serialize = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || '';
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+        const children = [...node.childNodes];
+        const inline = children.map(serializeInlineMarkdown).join('').trim();
+        switch (node.tagName) {
+          case 'H1':
+          case 'H2':
+          case 'H3':
+          case 'H4':
+          case 'H5':
+          case 'H6':
+            return `${'#'.repeat(Number(node.tagName.slice(1)))} ${inline}`;
+          case 'P':
+            return inline;
+          case 'BLOCKQUOTE':
+            return inline.split('\n').map((line) => `> ${line}`).join('\n');
+          case 'UL':
+          case 'OL': {
+            const ordered = node.tagName === 'OL';
+            return [...node.children]
+              .filter((child) => child.tagName === 'LI')
+              .map((item, index) => {
+                const itemText = [...item.childNodes]
+                  .filter((child) => !(child.nodeType === Node.ELEMENT_NODE && ['UL', 'OL'].includes(child.tagName)))
+                  .map(serializeInlineMarkdown)
+                  .join('')
+                  .trim();
+                return `${ordered ? `${index + 1}.` : '-'} ${itemText}`;
+              })
+              .join('\n');
+          }
+          case 'TABLE': {
+            const rows = [...node.querySelectorAll('tr')].map((row) =>
+              [...row.children].map((cell) =>
+                serializeInlineMarkdown(cell).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()
+              )
+            );
+            if (rows.length === 0) return '';
+            const lines = [rows[0], rows[0].map(() => '---'), ...rows.slice(1)];
+            return lines.map((row) => `| ${row.join(' | ')} |`).join('\n');
+          }
+          case 'PRE': {
+            const code = node.querySelector('code')?.textContent || node.textContent || '';
+            return `\`\`\`\n${code.replace(/\n+$/, '')}\n\`\`\``;
+          }
+          case 'HR':
+            return '---';
+          default:
+            return children.map(serialize).join('\n\n').trim();
+        }
+      };
+
+      return serialize(block);
+    }
+
+    function commitCanvasBlockEdit(block) {
+      const blockIndex = Number(block.dataset.sourceBlockIndex);
+      const sourceBlock = markdownContentCache.blocks[blockIndex];
+      if (!sourceBlock?.sourceRange || block.dataset.editDirty !== 'true') return;
+
+      const replacement = serializeMarkdownBlock(block);
+      const { start, end } = sourceBlock.sourceRange;
+      const prefix = state.content.slice(0, start);
+      const suffix = state.content.slice(end);
+      const separatedPrefix = prefix && replacement && !/\s$/.test(prefix)
+        ? `${prefix}\n\n`
+        : prefix;
+      const separatedSuffix = replacement && suffix && !/^\s/.test(suffix)
+        ? `\n\n${suffix}`
+        : suffix;
+      const updatedMarkdown = separatedPrefix + replacement + separatedSuffix;
+      if (updatedMarkdown !== state.content) {
+        updateState('content', updatedMarkdown, true);
+      }
+    }
+
     function setupTextMovement() {
       const canvas = document.getElementById('document-canvas');
       const menu = document.getElementById('text-move-menu');
       if (!canvas || !menu) return;
 
       menu.addEventListener('mousedown', (event) => event.stopPropagation());
+      canvas.addEventListener('click', (event) => {
+        const block = event.target.closest('.doc-body [data-source-editable="true"]');
+        if (!block || block.isContentEditable || event.target.closest('.grid-drag-handle')) return;
+        block.contentEditable = 'true';
+        block.classList.add('is-inline-editing');
+        block.focus();
+      });
+      canvas.addEventListener('input', (event) => {
+        if (event.target.matches('.doc-body[contenteditable="true"], .doc-body [contenteditable="true"]')) {
+          event.target.dataset.editDirty = 'true';
+        }
+      });
+      canvas.addEventListener('focusout', (event) => {
+        const block = event.target.closest('.doc-body [contenteditable="true"]');
+        if (!block) return;
+        block.contentEditable = 'false';
+        block.classList.remove('is-inline-editing');
+        commitCanvasBlockEdit(block);
+      });
+      canvas.addEventListener('keydown', (event) => {
+        const block = event.target.closest('.doc-body [contenteditable="true"]');
+        if (!block || event.key !== 'Escape') return;
+        event.preventDefault();
+        block.contentEditable = 'false';
+        block.classList.remove('is-inline-editing');
+        renderDocument();
+      });
       document.addEventListener('selectionchange', () => {
         const selection = window.getSelection();
         if (!selection || selection.isCollapsed || !selection.toString().trim()) {
@@ -1126,6 +1303,7 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         : Array.from({ length: capacity }, (_, index) => slide * capacity + index);
       [layout[sourceSlot], layout[targetSlot]] = [layout[targetSlot], layout[sourceSlot]];
       state.slideLayouts[slide] = layout;
+      effectiveMaxWordsPerPage = null;
       saveState();
       renderDocument();
       document.getElementById('text-move-menu').classList.add('hidden');
@@ -1157,6 +1335,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
     function renderDocument() {
       const canvas = document.getElementById('document-canvas');
       if (!canvas) return;
+      if (effectiveMaxWordsPerPage === null) {
+        effectiveMaxWordsPerPage = state.maxWordsPerPage;
+      }
 
       const theme = state.theme;
       const ratioClass = `ratio-${state.pageRatio}`;
@@ -1201,8 +1382,9 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const bodyHtml = slideLayout
         .map((groupIndex, slotIndex) => {
           const blockHtml = contentBlocks[groupIndex - firstSlot]?.join('') || '';
+          const tableClass = /<table(?:\s|>)/i.test(blockHtml) ? ' doc-grid-cell-has-table' : '';
           return `
-            <section class="doc-grid-cell" data-grid-slot="${slotIndex}" aria-label="Baris ${Math.floor(slotIndex / state.columns) + 1}, kolom ${slotIndex % state.columns + 1}">
+            <section class="doc-grid-cell${tableClass}" data-grid-slot="${slotIndex}" aria-label="Baris ${Math.floor(slotIndex / state.columns) + 1}, kolom ${slotIndex % state.columns + 1}">
               <button type="button" class="grid-drag-handle" aria-label="Seret blok teks ini">⠿</button>
               ${blockHtml}
             </section>
@@ -1463,6 +1645,44 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
       const bodyEl = canvas.querySelector('.doc-body');
       applyDropCapToBody(bodyEl);
 
+      const layoutLayer = canvas.querySelector('.doc-content-layer');
+      const footer = canvas.querySelector('.doc-content-layer footer');
+      const watermark = canvas.querySelector('.paper-watermark span:nth-child(3)');
+      if (
+        state.pageRatio !== 'auto' &&
+        bodyEl &&
+        layoutLayer &&
+        footer &&
+        watermark &&
+        effectiveMaxWordsPerPage > 20
+      ) {
+        const bodyRect = bodyEl.getBoundingClientRect();
+        const layerRect = layoutLayer.getBoundingClientRect();
+        const footerHeight = footer.getBoundingClientRect().height;
+        const bottomPadding = parseFloat(getComputedStyle(layoutLayer).paddingBottom) || 0;
+        const zoomScale = canvas.offsetWidth
+          ? canvas.getBoundingClientRect().width / canvas.offsetWidth
+          : 1;
+        const safeBottom = Math.min(
+          watermark.getBoundingClientRect().top - 20 * zoomScale,
+          layerRect.bottom - bottomPadding * zoomScale - footerHeight - 20 * zoomScale
+        );
+        if (bodyRect.bottom > safeBottom) {
+          const availableHeight = Math.max(1, safeBottom - bodyRect.top);
+          const fitRatio = availableHeight / bodyRect.height;
+          const reducedLimit = Math.max(
+            20,
+            Math.floor(effectiveMaxWordsPerPage * fitRatio * 0.9)
+          );
+          if (reducedLimit < effectiveMaxWordsPerPage) {
+            effectiveMaxWordsPerPage = reducedLimit;
+            syncControlsFromState();
+            renderDocument();
+            return;
+          }
+        }
+      }
+
       // Update label dimensi dan hitung ulang zoom
       updateCanvasDimensionLabel();
       requestAnimationFrame(() => applyZoom());
@@ -1547,7 +1767,11 @@ Dalam tradisi desain Swiss pertengahan abad kedua puluh, penggunaan sistem grid 
         tabPreview.className = 'flex-1 py-2 px-3 rounded-xl text-xs font-semibold bg-stone-900 text-white transition';
         tabEditor.className = 'flex-1 py-2 px-3 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700 transition';
 
-        requestAnimationFrame(() => applyZoom());
+        effectiveMaxWordsPerPage = null;
+        requestAnimationFrame(() => {
+          renderDocument();
+          applyZoom();
+        });
       }
     }
 
